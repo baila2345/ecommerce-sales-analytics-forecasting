@@ -140,3 +140,42 @@ class BacktestRunResponse(BaseModel):
     created_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
+
+
+class ModelSelectionRequest(BaseModel):
+    run_ids: list[int] = Field(min_length=5, max_length=5)
+
+    @model_validator(mode="after")
+    def validate_run_ids(self) -> "ModelSelectionRequest":
+        if len(set(self.run_ids)) != len(self.run_ids):
+            raise ValueError("Selection run ids must be unique")
+        if any(run_id < 1 for run_id in self.run_ids):
+            raise ValueError("Selection run ids must be positive")
+        return self
+
+
+class ModelSelectionResponse(BaseModel):
+    id: int
+    status: str
+    selection_key: str
+    dataset_fingerprint: str
+    snapshot_id: int
+    target: str
+    horizon_days: int
+    selected_run_id: int
+    selected_model_code: str
+    candidate_run_ids: list[int]
+    ranking: list[dict]
+    excluded: list[dict]
+    reason: dict
+    policy_version: str
+    holdout_from: date
+    holdout_to: date
+    holdout_evaluated: bool
+    holdout_metrics: FoldMetricsResponse | None
+    holdout_predictions: list[PredictionPointResponse]
+    job_id: str | None
+    error: dict | None
+    created_at: datetime
+    holdout_started_at: datetime | None
+    holdout_completed_at: datetime | None

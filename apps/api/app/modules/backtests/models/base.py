@@ -1,5 +1,5 @@
-from datetime import date
 from dataclasses import dataclass
+from datetime import date
 from typing import Protocol
 
 from app.modules.backtests.datasets import RevenueAsOfIndex, known_series_at
@@ -13,7 +13,7 @@ class ForecastModel(Protocol):
         self,
         train: list[SeriesPoint],
         forecast_dates: list[date],
-    ) -> ForecastOutput: ...
+    ) -> list[float]: ...
 
 
 class TemporalForecastModel(Protocol):
@@ -25,7 +25,7 @@ class TemporalForecastModel(Protocol):
         index: RevenueAsOfIndex,
         origin_date: date,
         forecast_dates: list[date],
-    ) -> list[float]: ...
+    ) -> ForecastOutput: ...
 
 
 @dataclass(frozen=True)

@@ -1,14 +1,71 @@
+from dataclasses import dataclass
+from datetime import date
 from hashlib import sha256
 from math import isclose, isfinite
+from typing import ClassVar
 
+from app.modules.backtests.datasets import RevenueAsOfIndex
 from app.modules.backtests.metrics import aggregate_metrics, calculate_metrics
-from app.modules.backtests.types import BacktestResult, FoldResult
+from app.modules.backtests.models.lightgbm_direct import LightGBMDirectModel
+from app.modules.backtests.models.orders_aov import OrdersAovModel
+from app.modules.backtests.types import (
+    BacktestDataset,
+    BacktestResult,
+    FoldResult,
+    ForecastOutput,
+)
 
 
 DEFAULT_ALPHA_GRID = tuple(value / 10 for value in range(11))
 ENSEMBLE_FEATURE_SCHEMA_HASH = sha256(
     b"m4-v1|m2:lightgbm-direct-v3-scaled-stable|m3:orders-aov-v2-decomposition"
 ).hexdigest()
+
+
+@dataclass(frozen=True)
+class WeightedEnsembleModel:
+    direct: LightGBMDirectModel
+    decomposition: OrdersAovModel
+    alpha: float
+    code: ClassVar[str] = "M4"
+    feature_schema_hash: ClassVar[str] = ENSEMBLE_FEATURE_SCHEMA_HASH
+
+    def forecast(
+        self,
+        dataset: BacktestDataset,
+        index: RevenueAsOfIndex,
+        origin_date: date,
+        forecast_dates: list[date],
+    ) -> ForecastOutput:
+        direct = self.direct.forecast(
+            dataset, index, origin_date, forecast_dates
+        )
+        decomposition = self.decomposition.forecast(
+            dataset, index, origin_date, forecast_dates
+        )
+        predictions = [
+            max(0.0, self.alpha * m2 + (1 - self.alpha) * m3)
+            for m2, m3 in zip(
+                direct.predictions,
+                decomposition.predictions,
+                strict=True,
+            )
+        ]
+        return ForecastOutput(
+            predictions=predictions,
+            components=[
+                {
+                    "predicted_m2": m2,
+                    "predicted_m3": m3,
+                    "ensemble_alpha": self.alpha,
+                }
+                for m2, m3 in zip(
+                    direct.predictions,
+                    decomposition.predictions,
+                    strict=True,
+                )
+            ],
+        )
 
 
 def build_ensemble_backtest(

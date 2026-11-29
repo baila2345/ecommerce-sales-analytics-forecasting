@@ -4,9 +4,13 @@ import type { FormEvent } from "react";
 import { ApiError } from "../api/client";
 import { useAuth } from "../features/auth/AuthProvider";
 import {
+  createSelection,
   getLatestRun,
+  getLatestSelection,
   getLatestSnapshot,
   getRun,
+  getSelection,
+  openSelectionHoldout,
   runBacktest,
 } from "../features/modelLab/api";
 import type {
@@ -15,6 +19,7 @@ import type {
   BacktestRun,
   DatasetSnapshot,
   ModelCode,
+  ModelSelection,
   PredictionPoint,
 } from "../features/modelLab/types";
 
@@ -54,11 +59,15 @@ function errorMessage(error: unknown): string {
 export function ModelLabPage() {
   const { user } = useAuth();
   const canRun = user?.role === "admin" || user?.role === "analyst";
+  const canOpenHoldout = user?.role === "admin";
   const [snapshot, setSnapshot] = useState<DatasetSnapshot | null>(null);
   const [runs, setRuns] = useState<Partial<Record<ModelCode, BacktestRun>>>({});
   const [modelCode, setModelCode] = useState<ModelCode>("M0");
+  const [selection, setSelection] = useState<ModelSelection | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [selecting, setSelecting] = useState(false);
+  const [openingHoldout, setOpeningHoldout] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedFoldNo, setSelectedFoldNo] = useState<number | null>(null);
   const [config, setConfig] = useState({
@@ -114,8 +123,9 @@ export function ModelLabPage() {
       getLatestRun("M2", filter),
       getLatestRun("M3", filter),
       getLatestRun("M4", filter),
+      getLatestSelection(filter),
     ])
-      .then(([m0, m1, m2, m3, m4]) => {
+      .then(([m0, m1, m2, m3, m4, latestSelection]) => {
         if (!active) return;
         setRuns({
           ...(m0 ? { M0: m0 } : {}),
@@ -124,6 +134,7 @@ export function ModelLabPage() {
           ...(m3 ? { M3: m3 } : {}),
           ...(m4 ? { M4: m4 } : {}),
         });
+        setSelection(latestSelection);
       })
       .catch((requestError) => {
         if (active) setError(errorMessage(requestError));
@@ -182,6 +193,27 @@ export function ModelLabPage() {
   }, [pendingRun?.id]);
 
   useEffect(() => {
+    if (!selection || !["holdout_queued", "holdout_running"].includes(selection.status)) return;
+    let active = true;
+    const poll = window.setInterval(() => {
+      getSelection(selection.id)
+        .then((response) => {
+          if (!active) return;
+          setSelection(response);
+          if (!["holdout_queued", "holdout_running"].includes(response.status)) window.clearInterval(poll);
+        })
+        .catch((requestError) => {
+          if (active) setError(errorMessage(requestError));
+          window.clearInterval(poll);
+        });
+    }, 1200);
+    return () => {
+      active = false;
+      window.clearInterval(poll);
+    };
+  }, [selection?.id, selection?.status]);
+
+  useEffect(() => {
     const lastFold = activeRun?.folds[activeRun.folds.length - 1];
     setSelectedFoldNo(lastFold?.fold_no ?? null);
   }, [activeRun?.id, activeRun?.status]);
@@ -210,6 +242,35 @@ export function ModelLabPage() {
       setError(errorMessage(requestError));
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function finalizeSelection() {
+    const runIds = modelCodes
+      .map((code) => runs[code]?.id)
+      .filter((runId): runId is number => runId != null);
+    if (!canRun || runIds.length < 2) return;
+    setSelecting(true);
+    setError(null);
+    try {
+      setSelection(await createSelection(runIds));
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setSelecting(false);
+    }
+  }
+
+  async function openHoldout() {
+    if (!selection || !canOpenHoldout) return;
+    setOpeningHoldout(true);
+    setError(null);
+    try {
+      setSelection(await openSelectionHoldout(selection.id));
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setOpeningHoldout(false);
     }
   }
 
@@ -268,15 +329,15 @@ export function ModelLabPage() {
             </article>
           </section>
 
-          <ModelComparison runs={runs} activeModel={modelCode} onSelect={setModelCode} />
-          {activeRun ? <ModelResults run={activeRun} selectedFold={selectedFold} onSelectFold={setSelectedFoldNo} isCurrentSnapshot={activeRun.dataset_fingerprint === snapshot.fingerprint} /> : <EmptyModelState modelCode={modelCode} />}
+          <ModelComparison runs={runs} activeModel={modelCode} onSelect={setModelCode} selection={selection} canSelect={Boolean(canRun)} canOpenHoldout={canOpenHoldout} selecting={selecting} openingHoldout={openingHoldout} onFinalize={finalizeSelection} onOpenHoldout={openHoldout} />
+          {activeRun ? <ModelResults run={activeRun} selectedFold={selectedFold} onSelectFold={setSelectedFoldNo} isCurrentSnapshot={activeRun.dataset_fingerprint === snapshot.fingerprint} selection={selection} /> : <EmptyModelState modelCode={modelCode} />}
         </>
       ) : null}
     </main>
   );
 }
 
-function ModelComparison({ runs, activeModel, onSelect }: { runs: Partial<Record<ModelCode, BacktestRun>>; activeModel: ModelCode; onSelect: (model: ModelCode) => void }) {
+function ModelComparison({ runs, activeModel, onSelect, selection, canSelect, canOpenHoldout, selecting, openingHoldout, onFinalize, onOpenHoldout }: { runs: Partial<Record<ModelCode, BacktestRun>>; activeModel: ModelCode; onSelect: (model: ModelCode) => void; selection: ModelSelection | null; canSelect: boolean; canOpenHoldout: boolean; selecting: boolean; openingHoldout: boolean; onFinalize: () => void; onOpenHoldout: () => void }) {
   const availableRuns = modelCodes
     .map((code) => runs[code])
     .filter((run): run is BacktestRun => Boolean(run));
@@ -289,20 +350,32 @@ function ModelComparison({ runs, activeModel, onSelect }: { runs: Partial<Record
     && run.min_train_days === signature.min_train_days
     && run.step_days === signature.step_days
   ));
+  const currentRunIds = availableRuns.map((run) => run.id).sort((a, b) => a - b);
+  const selectionMatches = selection != null
+    && selection.candidate_run_ids.length === currentRunIds.length
+    && [...selection.candidate_run_ids].sort((a, b) => a - b).every((id, index) => id === currentRunIds[index]);
+  const hasAllModels = modelCodes.every((code) => runs[code] != null);
   return (
     <section className="analytics-panel model-comparison-panel">
       <div className="model-panel-heading"><div><span>Leaderboard</span><h2>So sánh trên validation</h2></div><small>Cùng fingerprint và cấu hình fold</small></div>
       {!comparable && <div className="model-stale-warning" role="alert">Không thể xếp hạng: các model không cùng cấu hình thí nghiệm.</div>}
-      <div className="model-table-wrap"><table className="model-fold-table model-comparison-table"><thead><tr><th>Model</th><th>Trạng thái</th><th>MAE</th><th>RMSE</th><th>WAPE</th><th>Folds</th></tr></thead><tbody>{modelCodes.map((code) => { const run = runs[code]; const metrics = comparable ? run?.metrics : null; return <tr className={activeModel === code ? "is-selected" : ""} key={code}><td><button type="button" onClick={() => onSelect(code)}>{code}</button></td><td><RunState status={run?.status ?? "—"} /></td><td>{metrics ? currency.format(metrics.mae_mean) : "—"}</td><td>{metrics ? currency.format(metrics.rmse_mean) : "—"}</td><td>{metrics?.wape_mean == null ? "—" : `${number.format(metrics.wape_mean)}%`}</td><td>{comparable ? run?.fold_count ?? "—" : "—"}</td></tr>; })}</tbody></table></div>
+      <div className="model-table-wrap"><table className="model-fold-table model-comparison-table"><thead><tr><th>Model</th><th>Trạng thái</th><th>MAE</th><th>RMSE</th><th>WAPE</th><th>Folds</th></tr></thead><tbody>{modelCodes.map((code) => { const run = runs[code]; const metrics = comparable ? run?.metrics : null; const selected = selectionMatches && selection.selected_run_id === run?.id; return <tr className={activeModel === code ? "is-selected" : ""} key={code}><td><button type="button" onClick={() => onSelect(code)}>{code}{selected ? " · Đã chọn" : ""}</button></td><td><RunState status={run?.status ?? "—"} /></td><td>{metrics ? currency.format(metrics.mae_mean) : "—"}</td><td>{metrics ? currency.format(metrics.rmse_mean) : "—"}</td><td>{metrics?.wape_mean == null ? "—" : `${number.format(metrics.wape_mean)}%`}</td><td>{comparable ? run?.fold_count ?? "—" : "—"}</td></tr>; })}</tbody></table></div>
+      {comparable && hasAllModels && !selectionMatches && <div className="model-selection-actions"><div><strong>Chưa chốt mô hình</strong><p>Server sẽ loại run thất bại/thiếu fold, xác minh toàn bộ fold rồi lưu model thắng và lý do.</p></div>{canSelect ? <button className="button button--primary" type="button" disabled={selecting} onClick={onFinalize}>{selecting ? "Đang xếp hạng..." : "Chốt mô hình"}</button> : <small>Chỉ admin/analyst được chốt.</small>}</div>}
+      {selectionMatches && <SelectionDecision selection={selection} canOpenHoldout={canOpenHoldout} openingHoldout={openingHoldout} onOpenHoldout={onOpenHoldout} />}
     </section>
   );
+}
+
+function SelectionDecision({ selection, canOpenHoldout, openingHoldout, onOpenHoldout }: { selection: ModelSelection; canOpenHoldout: boolean; openingHoldout: boolean; onOpenHoldout: () => void }) {
+  const pending = selection.status === "holdout_queued" || selection.status === "holdout_running";
+  return <div className="model-selection-decision"><div><span>Quyết định #{selection.id}</span><h3>Chọn {selection.selected_model_code} · Run #{selection.selected_run_id}</h3><p>Metric: {selection.reason.metric} · ngưỡng hòa {number.format(selection.reason.tie_threshold)} · {selection.reason.rule}.</p>{selection.excluded.length > 0 && <small>Đã loại: {selection.excluded.map((item) => `${item.model_code} (${item.reason})`).join(", ")}.</small>}</div>{selection.holdout_evaluated && selection.holdout_metrics ? <div className="model-selection-holdout"><strong>Holdout đã đánh giá một lần</strong><span>MAE {currency.format(selection.holdout_metrics.mae)} · RMSE {currency.format(selection.holdout_metrics.rmse)} · WAPE {selection.holdout_metrics.wape == null ? "—" : `${number.format(selection.holdout_metrics.wape)}%`}</span></div> : pending ? <RunState status={selection.status} /> : <div className="model-selection-holdout"><strong>Holdout vẫn khóa</strong>{selection.status === "holdout_failed" && <small>{selection.error?.message ?? "Đánh giá thất bại; có thể retry."}</small>}{canOpenHoldout ? <button className="button button--primary" type="button" disabled={openingHoldout} onClick={onOpenHoldout}>{openingHoldout ? "Đang mở..." : selection.status === "holdout_failed" ? "Thử lại holdout" : "Mở holdout một lần"}</button> : <small>Chỉ admin được mở holdout.</small>}</div>}</div>;
 }
 
 function RunState({ status }: { status: string }) {
   return <span className={`run-state run-state--${status}`}>{status}</span>;
 }
 
-function ModelResults({ run, selectedFold, onSelectFold, isCurrentSnapshot }: { run: BacktestRun; selectedFold: BacktestFold | null; onSelectFold: (fold: number) => void; isCurrentSnapshot: boolean }) {
+function ModelResults({ run, selectedFold, onSelectFold, isCurrentSnapshot, selection }: { run: BacktestRun; selectedFold: BacktestFold | null; onSelectFold: (fold: number) => void; isCurrentSnapshot: boolean; selection: ModelSelection | null }) {
   if (run.status === "queued" || run.status === "running") return <RunProgress run={run} />;
   if (run.status === "failed") return <RunFailure run={run} />;
   if (!run.metrics) return null;
@@ -321,7 +394,7 @@ function ModelResults({ run, selectedFold, onSelectFold, isCurrentSnapshot }: { 
       </section>
       {run.model_code === "M3" && run.component_metrics && <div className="model-config-note"><strong>Component validation</strong> · Orders MAE {number.format(run.component_metrics.orders_mae)}, WAPE {number.format(run.component_metrics.orders_wape)}% · AOV MAE {currency.format(run.component_metrics.aov_mae)}, WAPE {number.format(run.component_metrics.aov_wape)}%.</div>}
       {run.model_code === "M4" && run.selected_alpha != null && <div className="model-config-note"><strong>Ensemble validation</strong> · α = {number.format(run.selected_alpha)} cho M2.1 và {number.format(1 - run.selected_alpha)} cho M3 · chọn từ {run.alpha_grid?.length ?? 0} giá trị trên validation.</div>}
-      <div className="holdout-banner"><span>◆</span><div><strong>Holdout đang được khóa</strong><p>{formatDate(run.holdout_from)} – {formatDate(run.holdout_to)} · Chưa dùng để tuning hoặc tính metric.</p></div><b>Chưa đánh giá</b></div>
+      {selection?.selected_run_id === run.id && selection.holdout_evaluated ? <div className="holdout-banner"><span>◆</span><div><strong>Holdout đã đánh giá qua quyết định #{selection.id}</strong><p>{formatDate(run.holdout_from)} – {formatDate(run.holdout_to)} · Chỉ mở sau khi chốt model; không dùng để tuning.</p></div><b>{selection.holdout_metrics?.wape == null ? "Đã đánh giá" : `WAPE ${number.format(selection.holdout_metrics.wape)}%`}</b></div> : selection && selection.selected_run_id !== run.id ? <div className="holdout-banner"><span>◆</span><div><strong>Holdout không mở cho {run.model_code}</strong><p>Selection #{selection.id} đã chọn {selection.selected_model_code}; model này chỉ có metric validation.</p></div><b>Không được chọn</b></div> : <div className="holdout-banner"><span>◆</span><div><strong>Holdout đang được khóa</strong><p>{formatDate(run.holdout_from)} – {formatDate(run.holdout_to)} · Chưa dùng để tuning hoặc tính metric.</p></div><b>Chưa đánh giá</b></div>}
       <section className="model-detail-grid">
         <article className="analytics-panel model-chart-panel">
           <div className="model-panel-heading"><div><span>Fold diagnostics</span><h2>Actual và prediction</h2></div><small>{selectedFold ? `Fold ${selectedFold.fold_no}` : "Chọn fold"}</small></div>

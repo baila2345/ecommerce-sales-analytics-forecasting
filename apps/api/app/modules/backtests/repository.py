@@ -1,6 +1,5 @@
-from decimal import Decimal
-
 from datetime import date, datetime
+from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
@@ -10,6 +9,7 @@ from app.db.models import (
     DailySale,
     DatasetSnapshot,
     ModelRun,
+    ModelSelection,
     Order,
     OrderItem,
 )
@@ -83,6 +83,77 @@ class BacktestRepository:
             select(ModelRun)
             .where(ModelRun.id == run_id)
             .options(selectinload(ModelRun.folds))
+        )
+
+    def runs_by_ids(self, run_ids: list[int]) -> list[ModelRun]:
+        return list(
+            self.session.scalars(
+                select(ModelRun)
+                .where(ModelRun.id.in_(run_ids))
+                .options(selectinload(ModelRun.folds))
+            ).all()
+        )
+
+    def get_selection(
+        self, selection_id: int, *, for_update: bool = False
+    ) -> ModelSelection | None:
+        statement = (
+            select(ModelSelection)
+            .where(ModelSelection.id == selection_id)
+            .options(selectinload(ModelSelection.selected_run))
+        )
+        if for_update:
+            statement = statement.with_for_update()
+        return self.session.scalar(statement)
+
+    def selection_by_key(self, selection_key: str) -> ModelSelection | None:
+        return self.session.scalar(
+            select(ModelSelection)
+            .where(ModelSelection.selection_key == selection_key)
+            .options(selectinload(ModelSelection.selected_run))
+        )
+
+    def latest_selection(
+        self,
+        *,
+        dataset_fingerprint: str,
+        horizon_days: int,
+        holdout_days: int,
+        min_train_days: int,
+        step_days: int,
+    ) -> ModelSelection | None:
+        candidates = self.session.scalars(
+            select(ModelSelection)
+            .where(
+                ModelSelection.dataset_fingerprint == dataset_fingerprint,
+                ModelSelection.horizon_days == horizon_days,
+            )
+            .order_by(
+                ModelSelection.created_at.desc(), ModelSelection.id.desc()
+            )
+            .options(selectinload(ModelSelection.selected_run))
+        )
+        for candidate in candidates:
+            config = candidate.selected_run.config_json
+            if (
+                int(config["holdout_days"]) == holdout_days
+                and int(config["min_train_days"]) == min_train_days
+                and int(config["step_days"]) == step_days
+            ):
+                return candidate
+        return None
+
+    def stale_holdout_selections(self, cutoff: datetime) -> list[ModelSelection]:
+        return list(
+            self.session.scalars(
+                select(ModelSelection).where(
+                    ModelSelection.status.in_(
+                        ("holdout_queued", "holdout_running")
+                    ),
+                    ModelSelection.holdout_started_at.is_not(None),
+                    ModelSelection.holdout_started_at < cutoff,
+                )
+            ).all()
         )
 
     def latest_run(self, model_code: str) -> ModelRun | None:

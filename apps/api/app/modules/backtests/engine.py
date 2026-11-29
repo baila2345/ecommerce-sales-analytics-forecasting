@@ -16,8 +16,83 @@ from app.modules.backtests.types import (
     BacktestResult,
     FoldExecutionError,
     FoldResult,
+    HoldoutResult,
     SeriesPoint,
 )
+
+
+def evaluate_temporal_holdout(
+    dataset: BacktestDataset,
+    *,
+    model: TemporalForecastModel,
+    horizon_days: int,
+    holdout_days: int,
+    min_train_days: int,
+) -> HoldoutResult:
+    """Evaluate the sealed holdout once in chronological forecast chunks."""
+    _, holdout = split_development_holdout(
+        dataset.actuals,
+        horizon_days=horizon_days,
+        holdout_days=holdout_days,
+        min_train_days=min_train_days,
+        maturity_days=dataset.maturity_days,
+    )
+    index = RevenueAsOfIndex(dataset.revenue_events)
+    predictions: list[dict[str, str | float | None]] = []
+    for chunk_start in range(0, len(holdout), horizon_days):
+        chunk = holdout[chunk_start : chunk_start + horizon_days]
+        origin_date = chunk[0].date - timedelta(days=1)
+        forecast_dates = [
+            origin_date + timedelta(days=lead_day)
+            for lead_day in range(1, horizon_days + 1)
+        ]
+        forecast = model.forecast(
+            dataset,
+            index,
+            origin_date,
+            forecast_dates,
+        )
+        if len(forecast.predictions) != horizon_days:
+            raise ValueError(
+                f"Expected {horizon_days} holdout predictions; "
+                f"got {len(forecast.predictions)}"
+            )
+        if (
+            forecast.components is not None
+            and len(forecast.components) != horizon_days
+        ):
+            raise ValueError("Holdout components must align with predictions")
+        for point_index, (point, prediction) in enumerate(
+            zip(chunk, forecast.predictions[: len(chunk)], strict=True)
+        ):
+            prediction_point: dict[str, str | float | None] = {
+                "date": point.date.isoformat(),
+                "actual": point.value,
+                "predicted": prediction,
+            }
+            if forecast.components is not None:
+                components = forecast.components[point_index]
+                prediction_point.update(components)
+                if "predicted_orders" in components:
+                    prediction_point.update(
+                        {
+                            "actual_orders": float(
+                                index.order_count(point.date, date.max)
+                            ),
+                            "actual_aov": index.aov(point.date, date.max),
+                        }
+                    )
+            predictions.append(prediction_point)
+    metrics = calculate_metrics(
+        [float(point["actual"]) for point in predictions],
+        [float(point["predicted"]) for point in predictions],
+    )
+    return HoldoutResult(
+        metrics=metrics,
+        predictions=predictions,
+        holdout_from=holdout[0].date,
+        holdout_to=holdout[-1].date,
+    )
 
 
 def run_rolling_backtest(

@@ -5,7 +5,13 @@ from app.db.models.dataset_snapshot import (
     DatasetSnapshot,
     DatasetSnapshotStatus,
 )
-from app.db.models.model_run import BacktestFold, ModelRun, ModelRunStatus
+from app.db.models.model_run import (
+    BacktestFold,
+    ModelRun,
+    ModelRunStatus,
+    ModelSelection,
+    ModelSelectionStatus,
+)
 from app.db.models.olist import (
     Customer,
     Geolocation,
@@ -32,6 +38,8 @@ __all__ = [
     "ImportStatus",
     "ModelRun",
     "ModelRunStatus",
+    "ModelSelection",
+    "ModelSelectionStatus",
     "Order",
     "OrderItem",
     "OrderPayment",

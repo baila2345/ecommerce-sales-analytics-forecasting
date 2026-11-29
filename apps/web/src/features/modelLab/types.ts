@@ -127,3 +127,62 @@ export type BacktestRun = {
   started_at: string | null;
   completed_at: string | null;
 };
+
+export type ModelSelectionStatus =
+  | "selected"
+  | "holdout_queued"
+  | "holdout_running"
+  | "holdout_succeeded"
+  | "holdout_failed";
+
+export type ModelSelection = {
+  id: number;
+  status: ModelSelectionStatus;
+  selection_key: string;
+  dataset_fingerprint: string;
+  snapshot_id: number;
+  target: string;
+  horizon_days: number;
+  selected_run_id: number;
+  selected_model_code: ModelCode;
+  candidate_run_ids: number[];
+  ranking: Array<{
+    rank: number;
+    run_id: number;
+    model_code: ModelCode;
+    mae_mean: number;
+    rmse_mean: number;
+    wape_mean: number | null;
+    fold_count: number;
+    selected: boolean;
+  }>;
+  excluded: Array<{
+    model_code: ModelCode;
+    run_id: number | null;
+    reason: string;
+  }>;
+  reason: {
+    metric: string;
+    best_metric: number;
+    selected_metric: number;
+    tie_threshold: number;
+    tie_run_ids: number[];
+    rule: string;
+  };
+  policy_version: string;
+  holdout_from: string;
+  holdout_to: string;
+  holdout_evaluated: boolean;
+  holdout_metrics: FoldMetrics | null;
+  holdout_predictions: PredictionPoint[];
+  job_id: string | null;
+  error: {
+    code: string;
+    message: string;
+    stage?: string;
+    error_type?: string;
+  } | null;
+  created_at: string;
+  holdout_started_at: string | null;
+  holdout_completed_at: string | null;
+};

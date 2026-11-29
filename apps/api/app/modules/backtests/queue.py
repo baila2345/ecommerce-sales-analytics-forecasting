@@ -13,6 +13,8 @@ BACKTEST_QUEUE = "model-backtests"
 class BacktestDispatcher(Protocol):
     def enqueue(self, run_id: int) -> str: ...
 
+    def enqueue_holdout(self, selection_id: int) -> str: ...
+
 
 class RQBacktestDispatcher:
     def __init__(self) -> None:
@@ -29,6 +31,18 @@ class RQBacktestDispatcher:
         job = self.queue.enqueue(
             execute_backtest_job,
             run_id,
+            job_timeout=3600,
+            result_ttl=86400,
+            failure_ttl=604800,
+        )
+        return job.id
+
+    def enqueue_holdout(self, selection_id: int) -> str:
+        from app.modules.backtests.jobs import execute_holdout_job
+
+        job = self.queue.enqueue(
+            execute_holdout_job,
+            selection_id,
             job_timeout=3600,
             result_ttl=86400,
             failure_ttl=604800,

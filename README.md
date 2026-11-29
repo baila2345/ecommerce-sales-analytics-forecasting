@@ -276,12 +276,15 @@ Orders đạt MAE `48,06`, WAPE `22,62%`; AOV đạt MAE `16,94`, WAPE `12,36%`.
 M3 thắng M2.1 ở 5/8 fold. M4 thử lưới alpha `0,0–1,0` trên prediction
 validation ngoài mẫu và chọn `alpha=0`, tức không cải thiện so với M3. Theo quy
 tắc ưu tiên model đơn giản khi metric bằng nhau, M3 vẫn là ứng viên được chọn;
-holdout tiếp tục khóa.
+selection #1 đã persist M3 run #17 cùng ranking, candidate/exclusion và lý do
+tie-break. Sau khi chốt, holdout 90 ngày 01/06–29/08/2018 được mở đúng một lần
+qua worker: MAE `7.413,57`, RMSE `9.253,20`, WAPE `26,05%` trên đủ 90 ngày.
+Holdout này không tham gia tuning hay thay đổi quyết định chọn M3.
 
 ## Kế hoạch phát triển tiếp theo
 
-1. Persist quyết định chọn M3, tạo artifact tái lập và chỉ sau đó mở holdout 90 ngày.
-2. Thêm train final, quantile, Forecast API và Forecast Center.
+1. Tạo artifact tái lập và train final từ model M3 đã chốt.
+2. Thêm quantile, Forecast API và Forecast Center.
 3. Bổ sung explain/monitoring, E2E và báo cáo thực nghiệm.
 
 Chi tiết và trạng thái từng gate nằm trong `docs/TECH_PLAN_CODE.md`. Quy tắc bắt

@@ -19,6 +19,8 @@ from app.db.models import (
     UserRole,
 )
 from app.modules.backtests.metrics import calculate_metrics
+from app.modules.backtests.datasets import dataset_from_series
+from app.modules.backtests.engine import evaluate_temporal_holdout
 from app.modules.backtests.models.sarima import run_sarima_backtest
 from app.modules.backtests.models.seasonal_naive import (
     run_seasonal_naive_backtest,
@@ -26,7 +28,7 @@ from app.modules.backtests.models.seasonal_naive import (
 )
 from app.modules.backtests.queue import get_backtest_dispatcher
 from app.modules.backtests.service import BacktestService
-from app.modules.backtests.types import FoldExecutionError, SeriesPoint
+from app.modules.backtests.types import FoldExecutionError, ForecastOutput, SeriesPoint
 from app.modules.datasets.fingerprint import REQUIRED_DATASET_TYPES
 
 
@@ -68,6 +70,39 @@ def test_backtest_never_uses_the_reserved_holdout() -> None:
     assert result.holdout_from == series[-90].date
     assert result.holdout_to == series[-1].date
     assert all(fold.test_to < result.holdout_from for fold in result.folds)
+
+
+def test_holdout_evaluation_covers_90_days_with_fixed_horizon_chunks() -> None:
+    start = date(2020, 1, 1)
+    series = [
+        SeriesPoint(start + timedelta(days=index), float(100 + index))
+        for index in range(600)
+    ]
+
+    class FixedModel:
+        code = "fixed"
+
+        def __init__(self) -> None:
+            self.horizons: list[int] = []
+
+        def forecast(self, dataset, index, origin_date, forecast_dates):
+            self.horizons.append(len(forecast_dates))
+            return ForecastOutput([50.0 for _ in forecast_dates])
+
+    model = FixedModel()
+    result = evaluate_temporal_holdout(
+        dataset_from_series(series),
+        model=model,
+        horizon_days=7,
+        holdout_days=90,
+        min_train_days=365,
+    )
+
+    assert len(result.predictions) == 90
+    assert result.holdout_from == series[-90].date
+    assert result.holdout_to == series[-1].date
+    assert model.horizons == [7] * 13
+    assert all(point["predicted"] == 50.0 for point in result.predictions)
 
 
 def test_first_fold_predictions_do_not_change_when_future_actuals_change() -> None:

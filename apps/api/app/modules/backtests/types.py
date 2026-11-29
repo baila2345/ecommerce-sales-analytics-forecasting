@@ -63,6 +63,14 @@ class BacktestResult:
     metadata: dict[str, float | str | list[float]] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class HoldoutResult:
+    metrics: MetricSet
+    predictions: list[dict[str, str | float | None]]
+    holdout_from: date
+    holdout_to: date
+
+
 class FoldExecutionError(RuntimeError):
     def __init__(self, model_code: str, fold_no: int, message: str) -> None:
         self.model_code = model_code

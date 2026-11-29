@@ -419,6 +419,86 @@ describe("M0 Model Lab", () => {
     expect(screen.getByText(/Composition M4/)).toBeInTheDocument();
   });
 
+  it("persists the winning model before opening and polling holdout once", async () => {
+    window.history.replaceState({}, "", "/model-lab");
+    sessionStorage.setItem("sales_analytics_access_token", "existing-token");
+    const runs = ["M0", "M1", "M2", "M3", "M4"].map((modelCode, index) => makeRun(10 + index, "succeeded", {
+      model_code: modelCode,
+      metrics: {
+        mae_mean: modelCode === "M3" || modelCode === "M4" ? 6539.74 : 9000 + index,
+        mae_std: 1,
+        rmse_mean: modelCode === "M3" || modelCode === "M4" ? 9285.26 : 12000 + index,
+        rmse_std: 1,
+        wape_mean: modelCode === "M3" || modelCode === "M4" ? 22.15 : 31 + index,
+        wape_std: 1,
+      },
+    }));
+    const selection = {
+      id: 7,
+      status: "selected",
+      selection_key: "s".repeat(64),
+      dataset_fingerprint: snapshot.fingerprint,
+      snapshot_id: snapshot.id,
+      target: "revenue",
+      horizon_days: 30,
+      selected_run_id: 13,
+      selected_model_code: "M3",
+      candidate_run_ids: [10, 11, 12, 13, 14],
+      ranking: [],
+      excluded: [],
+      reason: {
+        metric: "wape_mean",
+        best_metric: 22.15,
+        selected_metric: 22.15,
+        tie_threshold: 0.1,
+        tie_run_ids: [13, 14],
+        rule: "lowest validation metric; prefer simpler model within tie threshold",
+      },
+      policy_version: "validation-wape-v1-tie-0.1",
+      holdout_from: "2018-06-01",
+      holdout_to: "2018-08-29",
+      holdout_evaluated: false,
+      holdout_metrics: null,
+      holdout_predictions: [],
+      job_id: null,
+      error: null,
+      created_at: "2026-11-19T00:00:00",
+      holdout_started_at: null,
+      holdout_completed_at: null,
+    };
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(userProfile));
+      if (url.includes("/datasets/snapshots/latest")) return Promise.resolve(jsonResponse(snapshot));
+      const runIndex = ["M0", "M1", "M2", "M3", "M4"].findIndex((code) => url.includes(`model_code=${code}`));
+      if (runIndex >= 0) return Promise.resolve(jsonResponse(runs[runIndex]));
+      if (url.includes("/models/selections/latest")) return Promise.resolve(jsonResponse({ error: { code: "MODEL_SELECTION_NOT_FOUND", message: "not found" } }, 404));
+      if (url.endsWith("/models/selections") && init?.method === "POST") return Promise.resolve(jsonResponse(selection, 201));
+      if (url.endsWith("/models/selections/7/holdout") && init?.method === "POST") return Promise.resolve(jsonResponse({ ...selection, status: "holdout_queued", job_id: "holdout-7" }, 202));
+      if (url.endsWith("/models/selections/7")) return Promise.resolve(jsonResponse({
+        ...selection,
+        status: "holdout_succeeded",
+        holdout_evaluated: true,
+        holdout_metrics: { mae: 7000, rmse: 9000, wape: 23.5, actual_sum: 100000, prediction_sum: 98000 },
+        holdout_completed_at: "2026-11-19T00:01:00",
+      }));
+      return Promise.resolve(jsonResponse({}, 404));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Chốt mô hình" }));
+    expect(await screen.findByText("Chọn M3 · Run #13")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mở holdout một lần" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Mở holdout một lần" }));
+    expect(await screen.findByText("Holdout đã đánh giá một lần", {}, { timeout: 2500 })).toBeInTheDocument();
+    expect(screen.getByText(/WAPE 23,5%/)).toBeInTheDocument();
+    const selectionPost = fetchMock.mock.calls.find(([url, options]) => String(url).endsWith("/models/selections") && options?.method === "POST");
+    expect(JSON.parse(String(selectionPost?.[1]?.body))).toEqual({ run_ids: [10, 11, 12, 13, 14] });
+  });
+
   it("refuses to rank runs with different experiment signatures", async () => {
     window.history.replaceState({}, "", "/model-lab");
     sessionStorage.setItem("sales_analytics_access_token", "existing-token");

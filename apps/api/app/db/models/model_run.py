@@ -29,6 +29,14 @@ class ModelRunStatus(StrEnum):
     FAILED = "failed"
 
 
+class ModelSelectionStatus(StrEnum):
+    SELECTED = "selected"
+    HOLDOUT_QUEUED = "holdout_queued"
+    HOLDOUT_RUNNING = "holdout_running"
+    HOLDOUT_SUCCEEDED = "holdout_succeeded"
+    HOLDOUT_FAILED = "holdout_failed"
+
+
 class ModelRun(Base):
     __tablename__ = "model_runs"
     __table_args__ = (
@@ -129,3 +137,81 @@ class BacktestFold(Base):
     )
 
     run: Mapped[ModelRun] = relationship(back_populates="folds")
+
+
+class ModelSelection(Base):
+    __tablename__ = "model_selections"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('selected', 'holdout_queued', 'holdout_running', "
+            "'holdout_succeeded', 'holdout_failed')",
+            name="status",
+        ),
+        CheckConstraint("horizon_days IN (7, 30)", name="horizon_days"),
+        Index(
+            "ix_model_selections_fingerprint_created",
+            "dataset_fingerprint",
+            "created_at",
+        ),
+        UniqueConstraint("selection_key", name="uq_model_selections_selection_key"),
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        primary_key=True,
+        autoincrement=True,
+    )
+    selection_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    snapshot_id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        ForeignKey("dataset_snapshots.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    dataset_fingerprint: Mapped[str] = mapped_column(
+        String(64), nullable=False, index=True
+    )
+    target: Mapped[str] = mapped_column(String(30), nullable=False)
+    horizon_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    selected_run_id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        ForeignKey("model_runs.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    candidate_run_ids_json: Mapped[list[int]] = mapped_column(JSON, nullable=False)
+    ranking_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False)
+    excluded_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False)
+    reason_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    policy_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
+    holdout_from: Mapped[date] = mapped_column(Date, nullable=False)
+    holdout_to: Mapped[date] = mapped_column(Date, nullable=False)
+    holdout_metrics_json: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON, nullable=True
+    )
+    holdout_predictions_json: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSON, nullable=True
+    )
+    job_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    created_by_id: Mapped[int | None] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        nullable=False,
+        default=utc_now,
+        server_default=func.current_timestamp(),
+    )
+    holdout_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True
+    )
+    holdout_completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True
+    )
+
+    selected_run: Mapped[ModelRun] = relationship()

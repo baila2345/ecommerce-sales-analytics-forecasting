@@ -8,7 +8,13 @@ from app.core.database import get_db
 from app.core.errors import AppError
 from app.db.models import User, UserRole
 from app.modules.auth.dependencies import require_roles
-from app.modules.backtests.schemas import BacktestRequest, BacktestRunResponse
+from app.modules.backtests.schemas import (
+    BacktestRequest,
+    BacktestRunResponse,
+    ModelSelectionRequest,
+    ModelSelectionResponse,
+)
+from app.modules.backtests.selection_service import ModelSelectionService
 from app.modules.backtests.queue import (
     BacktestDispatcher,
     get_backtest_dispatcher,
@@ -19,6 +25,7 @@ from app.modules.backtests.service import BacktestService
 router = APIRouter(prefix="/models", tags=["model backtests"])
 backtest_runner = require_roles(UserRole.ADMIN, UserRole.ANALYST)
 backtest_reader = require_roles(UserRole.ADMIN, UserRole.ANALYST, UserRole.MANAGER)
+holdout_opener = require_roles(UserRole.ADMIN)
 
 
 def get_service(
@@ -120,3 +127,60 @@ def get_model_run(
     _user: User = Depends(backtest_reader),
 ) -> BacktestRunResponse:
     return service.get_run(run_id)
+
+
+@router.post(
+    "/selections",
+    response_model=ModelSelectionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def select_model(
+    request: ModelSelectionRequest,
+    session: Session = Depends(get_db),
+    user: User = Depends(backtest_runner),
+) -> ModelSelectionResponse:
+    return ModelSelectionService(session).select(request, user)
+
+
+@router.get("/selections/latest", response_model=ModelSelectionResponse)
+def get_latest_model_selection(
+    dataset_fingerprint: str = Query(min_length=64, max_length=64),
+    horizon_days: Literal[7, 30] = 30,
+    holdout_days: int = Query(default=90, ge=30, le=180),
+    min_train_days: int = Query(default=365, ge=90, le=730),
+    step_days: int = Query(default=30, ge=7, le=90),
+    session: Session = Depends(get_db),
+    _user: User = Depends(backtest_reader),
+) -> ModelSelectionResponse:
+    return ModelSelectionService(session).latest(
+        dataset_fingerprint=dataset_fingerprint,
+        horizon_days=horizon_days,
+        holdout_days=holdout_days,
+        min_train_days=min_train_days,
+        step_days=step_days,
+    )
+
+
+@router.get("/selections/{selection_id}", response_model=ModelSelectionResponse)
+def get_model_selection(
+    selection_id: int,
+    session: Session = Depends(get_db),
+    _user: User = Depends(backtest_reader),
+) -> ModelSelectionResponse:
+    return ModelSelectionService(session).get(selection_id)
+
+
+@router.post(
+    "/selections/{selection_id}/holdout",
+    response_model=ModelSelectionResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def open_model_selection_holdout(
+    selection_id: int,
+    session: Session = Depends(get_db),
+    dispatcher: BacktestDispatcher = Depends(get_backtest_dispatcher),
+    user: User = Depends(holdout_opener),
+) -> ModelSelectionResponse:
+    return ModelSelectionService(session).enqueue_holdout(
+        selection_id, user, dispatcher
+    )

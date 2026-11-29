@@ -5,6 +5,7 @@ import type {
   BacktestRun,
   DatasetSnapshot,
   ModelCode,
+  ModelSelection,
 } from "./types";
 
 
@@ -77,6 +78,47 @@ export function runBacktest(config: BacktestConfig): Promise<BacktestRun> {
 
 export function getRun(runId: number): Promise<BacktestRun> {
   return apiRequest<BacktestRun>(`/api/v1/models/runs/${runId}`, {
+    token: tokenStorage.get(),
+  });
+}
+
+export async function getLatestSelection(
+  filter: RunFilter,
+): Promise<ModelSelection | null> {
+  const query = new URLSearchParams({
+    dataset_fingerprint: filter.dataset_fingerprint,
+    horizon_days: String(filter.horizon_days),
+    holdout_days: String(filter.holdout_days),
+    min_train_days: String(filter.min_train_days),
+    step_days: String(filter.step_days),
+  });
+  try {
+    return await apiRequest<ModelSelection>(`/api/v1/models/selections/latest?${query}`, {
+      token: tokenStorage.get(),
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+export function createSelection(runIds: number[]): Promise<ModelSelection> {
+  return apiRequest<ModelSelection>("/api/v1/models/selections", {
+    method: "POST",
+    token: tokenStorage.get(),
+    body: JSON.stringify({ run_ids: runIds }),
+  });
+}
+
+export function getSelection(selectionId: number): Promise<ModelSelection> {
+  return apiRequest<ModelSelection>(`/api/v1/models/selections/${selectionId}`, {
+    token: tokenStorage.get(),
+  });
+}
+
+export function openSelectionHoldout(selectionId: number): Promise<ModelSelection> {
+  return apiRequest<ModelSelection>(`/api/v1/models/selections/${selectionId}/holdout`, {
+    method: "POST",
     token: tokenStorage.get(),
   });
 }
