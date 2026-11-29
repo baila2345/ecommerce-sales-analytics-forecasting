@@ -12,6 +12,11 @@ from app.db.models.model_run import (
     ModelSelection,
     ModelSelectionStatus,
 )
+from app.db.models.model_artifact import (
+    ModelActivation,
+    ModelArtifact,
+    ModelArtifactStatus,
+)
 from app.db.models.olist import (
     Customer,
     Geolocation,
@@ -38,6 +43,9 @@ __all__ = [
     "ImportStatus",
     "ModelRun",
     "ModelRunStatus",
+    "ModelActivation",
+    "ModelArtifact",
+    "ModelArtifactStatus",
     "ModelSelection",
     "ModelSelectionStatus",
     "Order",

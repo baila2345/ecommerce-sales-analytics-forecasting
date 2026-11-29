@@ -9,6 +9,8 @@ from app.db.models import (
     DailySale,
     DatasetSnapshot,
     ModelRun,
+    ModelActivation,
+    ModelArtifact,
     ModelSelection,
     Order,
     OrderItem,
@@ -77,6 +79,9 @@ class BacktestRepository:
             revenue_events=events,
             maturity_days=snapshot.maturity_days,
         )
+
+    def dataset_snapshot(self, snapshot_id: int) -> DatasetSnapshot | None:
+        return self.session.get(DatasetSnapshot, snapshot_id)
 
     def get_run(self, run_id: int) -> ModelRun | None:
         return self.session.scalar(
@@ -154,6 +159,101 @@ class BacktestRepository:
                     ModelSelection.holdout_started_at < cutoff,
                 )
             ).all()
+        )
+
+    def get_artifact(
+        self, artifact_id: int, *, for_update: bool = False
+    ) -> ModelArtifact | None:
+        statement = (
+            select(ModelArtifact)
+            .where(ModelArtifact.id == artifact_id)
+            .options(
+                selectinload(ModelArtifact.selection),
+                selectinload(ModelArtifact.source_run),
+            )
+        )
+        if for_update:
+            statement = statement.with_for_update()
+        return self.session.scalar(statement)
+
+    def artifact_by_training_key(self, training_key: str) -> ModelArtifact | None:
+        return self.session.scalar(
+            select(ModelArtifact)
+            .where(ModelArtifact.training_key == training_key)
+            .options(
+                selectinload(ModelArtifact.selection),
+                selectinload(ModelArtifact.source_run),
+            )
+        )
+
+    def latest_artifact_for_selection(
+        self, selection_id: int
+    ) -> ModelArtifact | None:
+        return self.session.scalar(
+            select(ModelArtifact)
+            .where(ModelArtifact.selection_id == selection_id)
+            .order_by(ModelArtifact.created_at.desc(), ModelArtifact.id.desc())
+            .limit(1)
+            .options(
+                selectinload(ModelArtifact.selection),
+                selectinload(ModelArtifact.source_run),
+            )
+        )
+
+    def latest_succeeded_artifact_for_run(
+        self, run_id: int
+    ) -> ModelArtifact | None:
+        return self.session.scalar(
+            select(ModelArtifact)
+            .where(
+                ModelArtifact.source_run_id == run_id,
+                ModelArtifact.status == "succeeded",
+            )
+            .order_by(ModelArtifact.completed_at.desc(), ModelArtifact.id.desc())
+            .limit(1)
+            .options(
+                selectinload(ModelArtifact.selection),
+                selectinload(ModelArtifact.source_run),
+            )
+        )
+
+    def stale_artifacts(self, cutoff: datetime) -> list[ModelArtifact]:
+        return list(
+            self.session.scalars(
+                select(ModelArtifact).where(
+                    ModelArtifact.status.in_(("queued", "running")),
+                    ModelArtifact.started_at.is_not(None),
+                    ModelArtifact.started_at < cutoff,
+                )
+            ).all()
+        )
+
+    def activation(
+        self,
+        *,
+        target: str,
+        horizon_days: int,
+        for_update: bool = False,
+    ) -> ModelActivation | None:
+        statement = (
+            select(ModelActivation)
+            .where(
+                ModelActivation.target == target,
+                ModelActivation.horizon_days == horizon_days,
+            )
+            .options(selectinload(ModelActivation.artifact))
+        )
+        if for_update:
+            statement = statement.with_for_update()
+        return self.session.scalar(statement)
+
+    def activation_for_artifact(
+        self, artifact_id: int
+    ) -> ModelActivation | None:
+        return self.session.scalar(
+            select(ModelActivation).where(
+                ModelActivation.artifact_id == artifact_id
+            )
         )
 
     def latest_run(self, model_code: str) -> ModelRun | None:

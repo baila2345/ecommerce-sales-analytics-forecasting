@@ -186,3 +186,42 @@ export type ModelSelection = {
   holdout_started_at: string | null;
   holdout_completed_at: string | null;
 };
+
+export type ModelArtifact = {
+  id: number;
+  status: RunStatus;
+  selection_id: number;
+  source_run_id: number;
+  model_code: ModelCode;
+  dataset_fingerprint: string;
+  snapshot_id: number;
+  target: string;
+  horizon_days: number;
+  fit_policy_version: string;
+  training_as_of: string;
+  label_cutoff: string;
+  artifact_path: string | null;
+  artifact_sha256: string | null;
+  metadata: {
+    artifact_version?: string;
+    model_version?: string;
+    feature_schema_hash?: string;
+    orders_training_rows?: number;
+    aov_training_rows?: number;
+    verification_prediction_count?: number;
+    verification_max_abs_error?: number;
+    holdout_metrics_scope?: string;
+    library_versions?: Record<string, string>;
+  } | null;
+  is_active: boolean;
+  job_id: string | null;
+  error: {
+    code: string;
+    message: string;
+    stage?: string;
+    error_type?: string;
+  } | null;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+};

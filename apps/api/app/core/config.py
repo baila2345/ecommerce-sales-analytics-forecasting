@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import field_validator
@@ -17,6 +18,7 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 60
     admin_email: str | None = None
     admin_password: str | None = None
+    artifact_path: str = "/artifacts"
 
     model_config = SettingsConfigDict(
         case_sensitive=False,
@@ -44,6 +46,14 @@ class Settings(BaseSettings):
         if not 1 <= value <= 1440:
             raise ValueError("ACCESS_TOKEN_EXPIRE_MINUTES must be between 1 and 1440")
         return value
+
+    @field_validator("artifact_path")
+    @classmethod
+    def validate_artifact_path(cls, value: str) -> str:
+        path = Path(value)
+        if not path.is_absolute():
+            raise ValueError("ARTIFACT_PATH must be an absolute path")
+        return str(path)
 
 
 @lru_cache

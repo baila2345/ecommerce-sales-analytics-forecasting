@@ -281,11 +281,23 @@ tie-break. Sau khi chốt, holdout 90 ngày 01/06–29/08/2018 được mở đ�
 qua worker: MAE `7.413,57`, RMSE `9.253,20`, WAPE `26,05%` trên đủ 90 ngày.
 Holdout này không tham gia tuning hay thay đổi quyết định chọn M3.
 
+Final train dùng policy `final-fit-all-mature-v2-boundary-safe`: fit M3 bằng toàn
+bộ label trưởng thành đến 29/08/2018 với as-of 28/09/2018, lưu hai LightGBM text
+model và metadata JSON trong Docker artifact volume. Artifact #2 được reload với
+prediction không đổi, có SHA-256
+`7a021156cce883c24f5986e806d735e200ee82852386a97b1adfe162a5f31c19` và đang
+active cho target revenue, horizon 30 ngày. Metric holdout phía trên thuộc recipe
+trước final refit, không được diễn giải là metric riêng của artifact #2.
+
+Model Lab nối trực tiếp lifecycle này: sau khi holdout thành công, admin/analyst
+có thể xếp hàng train final, theo dõi hoặc retry job và xem cutoff, fit policy,
+checksum cùng reload verification. Chỉ admin được kích hoạt artifact; trạng thái
+artifact gần nhất và model active được tải lại từ API khi refresh trang.
+
 ## Kế hoạch phát triển tiếp theo
 
-1. Tạo artifact tái lập và train final từ model M3 đã chốt.
-2. Thêm quantile, Forecast API và Forecast Center.
-3. Bổ sung explain/monitoring, E2E và báo cáo thực nghiệm.
+1. Thêm quantile P10/P50/P90, Forecast API và Forecast Center.
+2. Bổ sung explain/monitoring, E2E và báo cáo thực nghiệm.
 
 Chi tiết và trạng thái từng gate nằm trong `docs/TECH_PLAN_CODE.md`. Quy tắc bắt
 buộc về cấu trúc module, an toàn dữ liệu/job, ML leakage và verification nằm trong

@@ -20,6 +20,9 @@ from app.db.models import (
     UserRole,
 )
 from app.modules.backtests.schemas import ModelSelectionRequest
+from app.modules.backtests.features.direct_decomposition import (
+    DECOMPOSITION_FEATURE_SCHEMA_HASH,
+)
 from app.modules.backtests.queue import get_backtest_dispatcher
 from app.modules.backtests.selection_service import ModelSelectionService
 from app.modules.backtests.types import HoldoutResult, MetricSet
@@ -118,6 +121,11 @@ def seed_candidates(
                 "m4_alpha_grid": [0.0, 0.5, 1.0],
                 "selected_alpha": 0.0 if model_code == "M4" else None,
                 "model_version": versions[model_code],
+                "feature_schema_hash": (
+                    DECOMPOSITION_FEATURE_SCHEMA_HASH
+                    if model_code == "M3"
+                    else None
+                ),
             },
             experiment_key=(model_code.lower() * 64)[:64],
             metrics_json={

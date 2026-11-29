@@ -179,3 +179,31 @@ class ModelSelectionResponse(BaseModel):
     created_at: datetime
     holdout_started_at: datetime | None
     holdout_completed_at: datetime | None
+
+
+class FinalTrainRequest(BaseModel):
+    selection_id: int = Field(ge=1)
+
+
+class ModelArtifactResponse(BaseModel):
+    id: int
+    status: str
+    selection_id: int
+    source_run_id: int
+    model_code: str
+    dataset_fingerprint: str
+    snapshot_id: int
+    target: str
+    horizon_days: int
+    fit_policy_version: str
+    training_as_of: date
+    label_cutoff: date
+    artifact_path: str | None
+    artifact_sha256: str | None
+    metadata: dict | None
+    is_active: bool
+    job_id: str | None
+    error: dict | None
+    created_at: datetime
+    started_at: datetime | None
+    completed_at: datetime | None

@@ -5,6 +5,7 @@ import type {
   BacktestRun,
   DatasetSnapshot,
   ModelCode,
+  ModelArtifact,
   ModelSelection,
 } from "./types";
 
@@ -118,6 +119,59 @@ export function getSelection(selectionId: number): Promise<ModelSelection> {
 
 export function openSelectionHoldout(selectionId: number): Promise<ModelSelection> {
   return apiRequest<ModelSelection>(`/api/v1/models/selections/${selectionId}/holdout`, {
+    method: "POST",
+    token: tokenStorage.get(),
+  });
+}
+
+export function trainFinalModel(selectionId: number): Promise<ModelArtifact> {
+  return apiRequest<ModelArtifact>("/api/v1/models/trains", {
+    method: "POST",
+    token: tokenStorage.get(),
+    body: JSON.stringify({ selection_id: selectionId }),
+  });
+}
+
+export function getModelArtifact(artifactId: number): Promise<ModelArtifact> {
+  return apiRequest<ModelArtifact>(`/api/v1/models/trains/${artifactId}`, {
+    token: tokenStorage.get(),
+  });
+}
+
+export async function getLatestModelArtifact(
+  selectionId: number,
+): Promise<ModelArtifact | null> {
+  try {
+    return await apiRequest<ModelArtifact>(
+      `/api/v1/models/trains/latest?selection_id=${selectionId}`,
+      { token: tokenStorage.get() },
+    );
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+export async function getActiveModel(
+  target: string,
+  horizonDays: number,
+): Promise<ModelArtifact | null> {
+  const query = new URLSearchParams({
+    target,
+    horizon_days: String(horizonDays),
+  });
+  try {
+    return await apiRequest<ModelArtifact>(`/api/v1/models/active?${query}`, {
+      token: tokenStorage.get(),
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+export function activateModelRun(runId: number): Promise<ModelArtifact> {
+  return apiRequest<ModelArtifact>(`/api/v1/models/runs/${runId}/activate`, {
     method: "POST",
     token: tokenStorage.get(),
   });

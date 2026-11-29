@@ -11,6 +11,8 @@ from app.modules.auth.dependencies import require_roles
 from app.modules.backtests.schemas import (
     BacktestRequest,
     BacktestRunResponse,
+    FinalTrainRequest,
+    ModelArtifactResponse,
     ModelSelectionRequest,
     ModelSelectionResponse,
 )
@@ -20,6 +22,7 @@ from app.modules.backtests.queue import (
     get_backtest_dispatcher,
 )
 from app.modules.backtests.service import BacktestService
+from app.modules.backtests.training_service import ModelTrainingService
 
 
 router = APIRouter(prefix="/models", tags=["model backtests"])
@@ -184,3 +187,63 @@ def open_model_selection_holdout(
     return ModelSelectionService(session).enqueue_holdout(
         selection_id, user, dispatcher
     )
+
+
+@router.post(
+    "/trains",
+    response_model=ModelArtifactResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def train_final_model(
+    request: FinalTrainRequest,
+    session: Session = Depends(get_db),
+    dispatcher: BacktestDispatcher = Depends(get_backtest_dispatcher),
+    user: User = Depends(backtest_runner),
+) -> ModelArtifactResponse:
+    return ModelTrainingService(session, dispatcher).enqueue(
+        request.selection_id,
+        user,
+    )
+
+
+@router.get("/trains/latest", response_model=ModelArtifactResponse)
+def get_latest_final_model_train(
+    selection_id: int = Query(ge=1),
+    session: Session = Depends(get_db),
+    _user: User = Depends(backtest_reader),
+) -> ModelArtifactResponse:
+    return ModelTrainingService(session).latest_for_selection(selection_id)
+
+
+@router.get("/trains/{artifact_id}", response_model=ModelArtifactResponse)
+def get_final_model_train(
+    artifact_id: int,
+    session: Session = Depends(get_db),
+    _user: User = Depends(backtest_reader),
+) -> ModelArtifactResponse:
+    return ModelTrainingService(session).get(artifact_id)
+
+
+@router.get("/active", response_model=ModelArtifactResponse)
+def get_active_model(
+    target: Literal["revenue"] = "revenue",
+    horizon_days: Literal[7, 30] = 30,
+    session: Session = Depends(get_db),
+    _user: User = Depends(backtest_reader),
+) -> ModelArtifactResponse:
+    return ModelTrainingService(session).active(
+        target=target,
+        horizon_days=horizon_days,
+    )
+
+
+@router.post(
+    "/runs/{run_id}/activate",
+    response_model=ModelArtifactResponse,
+)
+def activate_model_run(
+    run_id: int,
+    session: Session = Depends(get_db),
+    user: User = Depends(holdout_opener),
+) -> ModelArtifactResponse:
+    return ModelTrainingService(session).activate_run(run_id, user)

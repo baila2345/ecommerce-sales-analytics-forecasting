@@ -4,14 +4,19 @@ import type { FormEvent } from "react";
 import { ApiError } from "../api/client";
 import { useAuth } from "../features/auth/AuthProvider";
 import {
+  activateModelRun,
   createSelection,
+  getActiveModel,
+  getLatestModelArtifact,
   getLatestRun,
   getLatestSelection,
   getLatestSnapshot,
   getRun,
   getSelection,
+  getModelArtifact,
   openSelectionHoldout,
   runBacktest,
+  trainFinalModel,
 } from "../features/modelLab/api";
 import type {
   BacktestConfig,
@@ -19,6 +24,7 @@ import type {
   BacktestRun,
   DatasetSnapshot,
   ModelCode,
+  ModelArtifact,
   ModelSelection,
   PredictionPoint,
 } from "../features/modelLab/types";
@@ -64,10 +70,14 @@ export function ModelLabPage() {
   const [runs, setRuns] = useState<Partial<Record<ModelCode, BacktestRun>>>({});
   const [modelCode, setModelCode] = useState<ModelCode>("M0");
   const [selection, setSelection] = useState<ModelSelection | null>(null);
+  const [artifact, setArtifact] = useState<ModelArtifact | null>(null);
+  const [activeArtifact, setActiveArtifact] = useState<ModelArtifact | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [openingHoldout, setOpeningHoldout] = useState(false);
+  const [training, setTraining] = useState(false);
+  const [activating, setActivating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedFoldNo, setSelectedFoldNo] = useState<number | null>(null);
   const [config, setConfig] = useState({
@@ -116,6 +126,9 @@ export function ModelLabPage() {
       ...config,
     };
     setRuns({});
+    setSelection(null);
+    setArtifact(null);
+    setActiveArtifact(null);
     setLoading(true);
     Promise.all([
       getLatestRun("M0", filter),
@@ -214,6 +227,46 @@ export function ModelLabPage() {
   }, [selection?.id, selection?.status]);
 
   useEffect(() => {
+    if (!selection) return;
+    let active = true;
+    Promise.all([
+      getLatestModelArtifact(selection.id),
+      getActiveModel(selection.target, selection.horizon_days),
+    ])
+      .then(([latestArtifact, currentActiveArtifact]) => {
+        if (!active) return;
+        setArtifact(latestArtifact);
+        setActiveArtifact(currentActiveArtifact);
+      })
+      .catch((requestError) => {
+        if (active) setError(errorMessage(requestError));
+      });
+    return () => { active = false; };
+  }, [selection?.id, selection?.target, selection?.horizon_days]);
+
+  useEffect(() => {
+    if (!artifact || terminalStatuses.has(artifact.status)) return;
+    let active = true;
+    const poll = window.setInterval(() => {
+      getModelArtifact(artifact.id)
+        .then((response) => {
+          if (!active) return;
+          setArtifact(response);
+          if (response.is_active) setActiveArtifact(response);
+          if (terminalStatuses.has(response.status)) window.clearInterval(poll);
+        })
+        .catch((requestError) => {
+          if (active) setError(errorMessage(requestError));
+          window.clearInterval(poll);
+        });
+    }, 1200);
+    return () => {
+      active = false;
+      window.clearInterval(poll);
+    };
+  }, [artifact?.id, artifact?.status]);
+
+  useEffect(() => {
     const lastFold = activeRun?.folds[activeRun.folds.length - 1];
     setSelectedFoldNo(lastFold?.fold_no ?? null);
   }, [activeRun?.id, activeRun?.status]);
@@ -274,6 +327,34 @@ export function ModelLabPage() {
     }
   }
 
+  async function trainFinal() {
+    if (!selection || !selection.holdout_evaluated || !canRun) return;
+    setTraining(true);
+    setError(null);
+    try {
+      setArtifact(await trainFinalModel(selection.id));
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setTraining(false);
+    }
+  }
+
+  async function activateArtifact() {
+    if (!artifact || artifact.status !== "succeeded" || !canOpenHoldout) return;
+    setActivating(true);
+    setError(null);
+    try {
+      const activated = await activateModelRun(artifact.source_run_id);
+      setArtifact(activated);
+      setActiveArtifact(activated);
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setActivating(false);
+    }
+  }
+
   return (
     <main className="model-lab-page">
       <header className="model-lab-heading">
@@ -329,7 +410,7 @@ export function ModelLabPage() {
             </article>
           </section>
 
-          <ModelComparison runs={runs} activeModel={modelCode} onSelect={setModelCode} selection={selection} canSelect={Boolean(canRun)} canOpenHoldout={canOpenHoldout} selecting={selecting} openingHoldout={openingHoldout} onFinalize={finalizeSelection} onOpenHoldout={openHoldout} />
+          <ModelComparison runs={runs} activeModel={modelCode} onSelect={setModelCode} selection={selection} artifact={artifact} activeArtifact={activeArtifact} canSelect={Boolean(canRun)} canOpenHoldout={canOpenHoldout} selecting={selecting} openingHoldout={openingHoldout} training={training} activating={activating} onFinalize={finalizeSelection} onOpenHoldout={openHoldout} onTrainFinal={trainFinal} onActivate={activateArtifact} />
           {activeRun ? <ModelResults run={activeRun} selectedFold={selectedFold} onSelectFold={setSelectedFoldNo} isCurrentSnapshot={activeRun.dataset_fingerprint === snapshot.fingerprint} selection={selection} /> : <EmptyModelState modelCode={modelCode} />}
         </>
       ) : null}
@@ -337,7 +418,26 @@ export function ModelLabPage() {
   );
 }
 
-function ModelComparison({ runs, activeModel, onSelect, selection, canSelect, canOpenHoldout, selecting, openingHoldout, onFinalize, onOpenHoldout }: { runs: Partial<Record<ModelCode, BacktestRun>>; activeModel: ModelCode; onSelect: (model: ModelCode) => void; selection: ModelSelection | null; canSelect: boolean; canOpenHoldout: boolean; selecting: boolean; openingHoldout: boolean; onFinalize: () => void; onOpenHoldout: () => void }) {
+type ModelComparisonProps = {
+  runs: Partial<Record<ModelCode, BacktestRun>>;
+  activeModel: ModelCode;
+  onSelect: (model: ModelCode) => void;
+  selection: ModelSelection | null;
+  artifact: ModelArtifact | null;
+  activeArtifact: ModelArtifact | null;
+  canSelect: boolean;
+  canOpenHoldout: boolean;
+  selecting: boolean;
+  openingHoldout: boolean;
+  training: boolean;
+  activating: boolean;
+  onFinalize: () => void;
+  onOpenHoldout: () => void;
+  onTrainFinal: () => void;
+  onActivate: () => void;
+};
+
+function ModelComparison({ runs, activeModel, onSelect, selection, artifact, activeArtifact, canSelect, canOpenHoldout, selecting, openingHoldout, training, activating, onFinalize, onOpenHoldout, onTrainFinal, onActivate }: ModelComparisonProps) {
   const availableRuns = modelCodes
     .map((code) => runs[code])
     .filter((run): run is BacktestRun => Boolean(run));
@@ -362,6 +462,7 @@ function ModelComparison({ runs, activeModel, onSelect, selection, canSelect, ca
       <div className="model-table-wrap"><table className="model-fold-table model-comparison-table"><thead><tr><th>Model</th><th>Trạng thái</th><th>MAE</th><th>RMSE</th><th>WAPE</th><th>Folds</th></tr></thead><tbody>{modelCodes.map((code) => { const run = runs[code]; const metrics = comparable ? run?.metrics : null; const selected = selectionMatches && selection.selected_run_id === run?.id; return <tr className={activeModel === code ? "is-selected" : ""} key={code}><td><button type="button" onClick={() => onSelect(code)}>{code}{selected ? " · Đã chọn" : ""}</button></td><td><RunState status={run?.status ?? "—"} /></td><td>{metrics ? currency.format(metrics.mae_mean) : "—"}</td><td>{metrics ? currency.format(metrics.rmse_mean) : "—"}</td><td>{metrics?.wape_mean == null ? "—" : `${number.format(metrics.wape_mean)}%`}</td><td>{comparable ? run?.fold_count ?? "—" : "—"}</td></tr>; })}</tbody></table></div>
       {comparable && hasAllModels && !selectionMatches && <div className="model-selection-actions"><div><strong>Chưa chốt mô hình</strong><p>Server sẽ loại run thất bại/thiếu fold, xác minh toàn bộ fold rồi lưu model thắng và lý do.</p></div>{canSelect ? <button className="button button--primary" type="button" disabled={selecting} onClick={onFinalize}>{selecting ? "Đang xếp hạng..." : "Chốt mô hình"}</button> : <small>Chỉ admin/analyst được chốt.</small>}</div>}
       {selectionMatches && <SelectionDecision selection={selection} canOpenHoldout={canOpenHoldout} openingHoldout={openingHoldout} onOpenHoldout={onOpenHoldout} />}
+      {selectionMatches && <ArtifactDecision selection={selection} artifact={artifact} activeArtifact={activeArtifact} canTrain={canSelect} canActivate={canOpenHoldout} training={training} activating={activating} onTrain={onTrainFinal} onActivate={onActivate} />}
     </section>
   );
 }
@@ -369,6 +470,54 @@ function ModelComparison({ runs, activeModel, onSelect, selection, canSelect, ca
 function SelectionDecision({ selection, canOpenHoldout, openingHoldout, onOpenHoldout }: { selection: ModelSelection; canOpenHoldout: boolean; openingHoldout: boolean; onOpenHoldout: () => void }) {
   const pending = selection.status === "holdout_queued" || selection.status === "holdout_running";
   return <div className="model-selection-decision"><div><span>Quyết định #{selection.id}</span><h3>Chọn {selection.selected_model_code} · Run #{selection.selected_run_id}</h3><p>Metric: {selection.reason.metric} · ngưỡng hòa {number.format(selection.reason.tie_threshold)} · {selection.reason.rule}.</p>{selection.excluded.length > 0 && <small>Đã loại: {selection.excluded.map((item) => `${item.model_code} (${item.reason})`).join(", ")}.</small>}</div>{selection.holdout_evaluated && selection.holdout_metrics ? <div className="model-selection-holdout"><strong>Holdout đã đánh giá một lần</strong><span>MAE {currency.format(selection.holdout_metrics.mae)} · RMSE {currency.format(selection.holdout_metrics.rmse)} · WAPE {selection.holdout_metrics.wape == null ? "—" : `${number.format(selection.holdout_metrics.wape)}%`}</span></div> : pending ? <RunState status={selection.status} /> : <div className="model-selection-holdout"><strong>Holdout vẫn khóa</strong>{selection.status === "holdout_failed" && <small>{selection.error?.message ?? "Đánh giá thất bại; có thể retry."}</small>}{canOpenHoldout ? <button className="button button--primary" type="button" disabled={openingHoldout} onClick={onOpenHoldout}>{openingHoldout ? "Đang mở..." : selection.status === "holdout_failed" ? "Thử lại holdout" : "Mở holdout một lần"}</button> : <small>Chỉ admin được mở holdout.</small>}</div>}</div>;
+}
+
+type ArtifactDecisionProps = {
+  selection: ModelSelection;
+  artifact: ModelArtifact | null;
+  activeArtifact: ModelArtifact | null;
+  canTrain: boolean;
+  canActivate: boolean;
+  training: boolean;
+  activating: boolean;
+  onTrain: () => void;
+  onActivate: () => void;
+};
+
+function ArtifactDecision({ selection, artifact, activeArtifact, canTrain, canActivate, training, activating, onTrain, onActivate }: ArtifactDecisionProps) {
+  const activeIsCurrent = artifact != null && activeArtifact?.id === artifact.id;
+  const canStart = selection.holdout_evaluated && selection.selected_model_code === "M3";
+  const pending = artifact?.status === "queued" || artifact?.status === "running";
+
+  return (
+    <div className="model-artifact-panel">
+      <div className="model-artifact-heading">
+        <div><span>Production artifact</span><h3>Train final và activation</h3><p>Chỉ fit sau holdout, lưu checksum và lineage trước khi admin kích hoạt.</p></div>
+        {activeArtifact && <span className="model-active-badge">Active {activeArtifact.model_code} · Artifact #{activeArtifact.id}</span>}
+      </div>
+      {!canStart ? (
+        <div className="model-artifact-action"><div><strong>Train final đang khóa</strong><small>{selection.holdout_evaluated ? `Backend hiện hỗ trợ artifact M3; selection này chọn ${selection.selected_model_code}.` : "Cần đánh giá holdout thành công trước."}</small></div></div>
+      ) : !artifact ? (
+        <div className="model-artifact-action"><div><strong>Chưa có artifact cho selection #{selection.id}</strong><small>Train lại M3 trên toàn bộ dữ liệu mature theo cutoff đã lưu.</small></div>{canTrain ? <button className="button button--primary" type="button" disabled={training} onClick={onTrain}>{training ? "Đang xếp hàng..." : "Train final M3"}</button> : <small>Chỉ admin/analyst được train final.</small>}</div>
+      ) : pending ? (
+        <div className="model-artifact-action" aria-live="polite"><div><strong>Artifact #{artifact.id} đang được tạo</strong><small>Job {artifact.job_id ?? "đang khởi tạo"} · giao diện tự cập nhật.</small></div><RunState status={artifact.status} /></div>
+      ) : artifact.status === "failed" ? (
+        <div className="model-artifact-action model-artifact-action--failed" role="alert"><div><strong>Train final thất bại</strong><small>{artifact.error?.message ?? "Worker không thể tạo artifact."}</small></div>{canTrain && <button className="button button--primary" type="button" disabled={training} onClick={onTrain}>{training ? "Đang retry..." : "Thử lại train final"}</button>}</div>
+      ) : (
+        <>
+          <dl className="model-artifact-meta">
+            <div><dt>Artifact</dt><dd>#{artifact.id} · {artifact.model_code} · Run #{artifact.source_run_id}</dd></div>
+            <div><dt>Training as of</dt><dd>{formatDate(artifact.training_as_of)}</dd></div>
+            <div><dt>Label cutoff</dt><dd>{formatDate(artifact.label_cutoff)}</dd></div>
+            <div><dt>Fit policy</dt><dd>{artifact.fit_policy_version}</dd></div>
+            <div><dt>Checksum SHA-256</dt><dd className="model-artifact-checksum" title={artifact.artifact_sha256 ?? undefined}>{artifact.artifact_sha256 ?? "—"}</dd></div>
+            <div><dt>Reload verification</dt><dd>{artifact.metadata?.verification_max_abs_error == null ? "—" : `max error ${number.format(artifact.metadata.verification_max_abs_error)}`}</dd></div>
+          </dl>
+          <div className="model-artifact-action"><div><strong>{activeIsCurrent ? "Artifact đang phục vụ dự báo" : "Artifact đã sẵn sàng"}</strong><small>{activeIsCurrent ? `Target ${artifact.target} · horizon ${artifact.horizon_days} ngày.` : "Activation sẽ kiểm tra lại checksum trước khi chuyển model active."}</small></div>{activeIsCurrent ? <RunState status="active" /> : canActivate ? <button className="button button--primary" type="button" disabled={activating} onClick={onActivate}>{activating ? "Đang kích hoạt..." : "Kích hoạt artifact"}</button> : <small>Chỉ admin được kích hoạt.</small>}</div>
+        </>
+      )}
+    </div>
+  );
 }
 
 function RunState({ status }: { status: string }) {

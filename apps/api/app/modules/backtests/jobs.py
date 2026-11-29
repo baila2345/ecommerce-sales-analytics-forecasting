@@ -12,3 +12,10 @@ def execute_holdout_job(selection_id: int) -> None:
 
     with SessionLocal() as session:
         ModelSelectionService(session).execute_holdout(selection_id)
+
+
+def execute_model_train_job(artifact_id: int) -> None:
+    from app.modules.backtests.training_service import ModelTrainingService
+
+    with SessionLocal() as session:
+        ModelTrainingService(session).execute(artifact_id)
