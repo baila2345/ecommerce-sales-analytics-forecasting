@@ -23,3 +23,4 @@ artifacts/
 .idea/
 .DS_Store
 .~lock.*
+datafake

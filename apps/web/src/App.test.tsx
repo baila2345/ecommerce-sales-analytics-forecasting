@@ -369,6 +369,59 @@ describe("M0 Model Lab", () => {
     )).toBe(true);
   });
 
+  it("does not reload every persisted model while editing M2.1 parameters", async () => {
+    window.history.replaceState({}, "", "/model-lab");
+    sessionStorage.setItem("sales_analytics_access_token", "existing-token");
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(userProfile));
+      if (url.includes("/datasets/snapshots/latest")) return Promise.resolve(jsonResponse(snapshot));
+      if (url.includes("/models/runs/latest?model_code=M0")) return Promise.resolve(jsonResponse(makeRun(1)));
+      if (url.includes("/models/backtests") && init?.method === "POST") {
+        return Promise.resolve(jsonResponse(makeRun(20, "succeeded", {
+          model_code: "M2",
+          model_version: "lightgbm-direct-v3-scaled-stable",
+        }), 202));
+      }
+      return Promise.resolve(jsonResponse({
+        error: { code: "MODEL_RUN_NOT_FOUND", message: "Model run was not found" },
+      }, 404));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+
+    render(<App />);
+
+    expect(await screen.findByText("Kết quả M0 · Run #1")).toBeInTheDocument();
+    const initialLatestCalls = fetchMock.mock.calls.filter(
+      ([url]) => String(url).includes("/models/runs/latest"),
+    ).length;
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "M2");
+    const learningRate = screen.getByRole("spinbutton", { name: "Learning rate" });
+    await user.clear(learningRate);
+    await user.type(learningRate, "0.1");
+    await user.tab();
+
+    expect(learningRate).toHaveValue(0.1);
+    expect(fetchMock.mock.calls.filter(
+      ([url]) => String(url).includes("/models/runs/latest"),
+    )).toHaveLength(initialLatestCalls);
+
+    await user.click(screen.getByRole("button", { name: "Chạy backtest M2" }));
+    expect(await screen.findByText("Kết quả M2 · Run #20")).toBeInTheDocument();
+    const postCall = fetchMock.mock.calls.find(
+      ([url, options]) => String(url).includes("/models/backtests") && options?.method === "POST",
+    );
+    expect(JSON.parse(String(postCall?.[1]?.body))).toMatchObject({
+      model_code: "M2",
+      m2_learning_rate: 0.1,
+    });
+    expect(fetchMock.mock.calls.filter(
+      ([url]) => String(url).includes("/models/runs/latest"),
+    )).toHaveLength(initialLatestCalls);
+  });
+
   it("renders the persisted fold error from a failed worker run", async () => {
     window.history.replaceState({}, "", "/model-lab");
     sessionStorage.setItem("sales_analytics_access_token", "existing-token");

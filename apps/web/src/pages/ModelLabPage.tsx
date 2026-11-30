@@ -51,6 +51,31 @@ const modelNames: Record<ModelCode, string> = {
   M3: "Orders × AOV decomposition",
   M4: "Weighted ensemble",
 };
+type ModelFormConfig = Omit<
+  BacktestConfig,
+  "model_code" | "dataset_fingerprint" | "sarima_order" | "sarima_seasonal_order"
+>;
+const defaultConfig: ModelFormConfig = {
+  horizon_days: 30,
+  holdout_days: 90,
+  min_train_days: 365,
+  step_days: 30,
+  season_length: 7,
+  sarima_maxiter: 100,
+  m2_n_estimators: 200,
+  m2_learning_rate: 0.05,
+  m2_num_leaves: 15,
+  m2_max_depth: 5,
+  m2_min_child_samples: 20,
+  m2_seed: 42,
+  m3_n_estimators: 200,
+  m3_learning_rate: 0.05,
+  m3_num_leaves: 15,
+  m3_max_depth: 5,
+  m3_min_child_samples: 20,
+  m3_seed: 42,
+  m4_alpha_grid: Array.from({ length: 11 }, (_, index) => index / 10),
+};
 
 function formatDate(value: string): string {
   return dateFormatter.format(new Date(`${value}T00:00:00Z`));
@@ -80,27 +105,10 @@ export function ModelLabPage() {
   const [activating, setActivating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedFoldNo, setSelectedFoldNo] = useState<number | null>(null);
-  const [config, setConfig] = useState({
-    horizon_days: 30 as 7 | 30,
-    holdout_days: 90,
-    min_train_days: 365,
-    step_days: 30,
-    season_length: 7,
-    sarima_maxiter: 100,
-    m2_n_estimators: 200,
-    m2_learning_rate: 0.05,
-    m2_num_leaves: 15,
-    m2_max_depth: 5,
-    m2_min_child_samples: 20,
-    m2_seed: 42,
-    m3_n_estimators: 200,
-    m3_learning_rate: 0.05,
-    m3_num_leaves: 15,
-    m3_max_depth: 5,
-    m3_min_child_samples: 20,
-    m3_seed: 42,
-    m4_alpha_grid: Array.from({ length: 11 }, (_, index) => index / 10),
-  });
+  const [config, setConfig] = useState<ModelFormConfig>(() => ({
+    ...defaultConfig,
+    m4_alpha_grid: [...defaultConfig.m4_alpha_grid],
+  }));
 
   useEffect(() => {
     let active = true;
@@ -123,7 +131,7 @@ export function ModelLabPage() {
     let active = true;
     const filter = {
       dataset_fingerprint: snapshot.fingerprint,
-      ...config,
+      ...defaultConfig,
     };
     setRuns({});
     setSelection(null);
@@ -156,28 +164,7 @@ export function ModelLabPage() {
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, [
-    snapshot?.fingerprint,
-    config.horizon_days,
-    config.holdout_days,
-    config.min_train_days,
-    config.step_days,
-    config.season_length,
-    config.sarima_maxiter,
-    config.m2_n_estimators,
-    config.m2_learning_rate,
-    config.m2_num_leaves,
-    config.m2_max_depth,
-    config.m2_min_child_samples,
-    config.m2_seed,
-    config.m3_n_estimators,
-    config.m3_learning_rate,
-    config.m3_num_leaves,
-    config.m3_max_depth,
-    config.m3_min_child_samples,
-    config.m3_seed,
-    config.m4_alpha_grid,
-  ]);
+  }, [snapshot?.fingerprint]);
 
   const activeRun = runs[modelCode] ?? null;
   const pendingRun = Object.values(runs).find(
@@ -383,8 +370,8 @@ export function ModelLabPage() {
                 <label><span>Train tối thiểu</span><input type="number" min={90} max={730} value={config.min_train_days} onChange={(event) => setConfig({ ...config, min_train_days: Number(event.target.value) })} /></label>
                 <label><span>Bước dịch</span><input type="number" min={7} max={90} value={config.step_days} onChange={(event) => setConfig({ ...config, step_days: Number(event.target.value) })} /></label>
                 {modelCode === "M1" && <label><span>SARIMA max iterations</span><input type="number" min={10} max={500} value={config.sarima_maxiter} onChange={(event) => setConfig({ ...config, sarima_maxiter: Number(event.target.value) })} /></label>}
-                {modelCode === "M2" && <><label><span>Boosting rounds</span><input type="number" min={50} max={1000} value={config.m2_n_estimators} onChange={(event) => setConfig({ ...config, m2_n_estimators: Number(event.target.value) })} /></label><label><span>Learning rate</span><input type="number" min={0.001} max={0.3} step={0.01} value={config.m2_learning_rate} onChange={(event) => setConfig({ ...config, m2_learning_rate: Number(event.target.value) })} /></label><label><span>Leaves</span><input type="number" min={4} max={128} value={config.m2_num_leaves} onChange={(event) => setConfig({ ...config, m2_num_leaves: Number(event.target.value) })} /></label><label><span>Max depth</span><input type="number" min={2} max={12} value={config.m2_max_depth} onChange={(event) => setConfig({ ...config, m2_max_depth: Number(event.target.value) })} /></label></>}
-                {modelCode === "M3" && <><label><span>Boosting rounds</span><input type="number" min={50} max={1000} value={config.m3_n_estimators} onChange={(event) => setConfig({ ...config, m3_n_estimators: Number(event.target.value) })} /></label><label><span>Learning rate</span><input type="number" min={0.001} max={0.3} step={0.01} value={config.m3_learning_rate} onChange={(event) => setConfig({ ...config, m3_learning_rate: Number(event.target.value) })} /></label><label><span>Leaves</span><input type="number" min={4} max={128} value={config.m3_num_leaves} onChange={(event) => setConfig({ ...config, m3_num_leaves: Number(event.target.value) })} /></label><label><span>Max depth</span><input type="number" min={2} max={12} value={config.m3_max_depth} onChange={(event) => setConfig({ ...config, m3_max_depth: Number(event.target.value) })} /></label></>}
+                {modelCode === "M2" && <><label><span>Boosting rounds</span><input type="number" min={50} max={1000} value={config.m2_n_estimators} onChange={(event) => setConfig({ ...config, m2_n_estimators: Number(event.target.value) })} /></label><label><span>Learning rate</span><input type="number" min={0.001} max={0.3} step={0.001} value={config.m2_learning_rate} onChange={(event) => setConfig({ ...config, m2_learning_rate: Number(event.target.value) })} /></label><label><span>Leaves</span><input type="number" min={4} max={128} value={config.m2_num_leaves} onChange={(event) => setConfig({ ...config, m2_num_leaves: Number(event.target.value) })} /></label><label><span>Max depth</span><input type="number" min={2} max={12} value={config.m2_max_depth} onChange={(event) => setConfig({ ...config, m2_max_depth: Number(event.target.value) })} /></label></>}
+                {modelCode === "M3" && <><label><span>Boosting rounds</span><input type="number" min={50} max={1000} value={config.m3_n_estimators} onChange={(event) => setConfig({ ...config, m3_n_estimators: Number(event.target.value) })} /></label><label><span>Learning rate</span><input type="number" min={0.001} max={0.3} step={0.001} value={config.m3_learning_rate} onChange={(event) => setConfig({ ...config, m3_learning_rate: Number(event.target.value) })} /></label><label><span>Leaves</span><input type="number" min={4} max={128} value={config.m3_num_leaves} onChange={(event) => setConfig({ ...config, m3_num_leaves: Number(event.target.value) })} /></label><label><span>Max depth</span><input type="number" min={2} max={12} value={config.m3_max_depth} onChange={(event) => setConfig({ ...config, m3_max_depth: Number(event.target.value) })} /></label></>}
               </div>
               {modelCode === "M1" && <p className="model-config-note">M1 dùng order (1,1,1), seasonal order (1,0,1,7). Mỗi fold chỉ fit dữ liệu trước origin.</p>}
               {modelCode === "M2" && <p className="model-config-note">M2.1 dự báo trực tiếp tỷ lệ doanh thu so với rolling mean 28 ngày. Feature scale, growth, lịch và Black Friday chỉ dùng dữ liệu đã biết tại origin.</p>}
