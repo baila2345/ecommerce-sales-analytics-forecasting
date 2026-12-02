@@ -5,6 +5,11 @@ from app.db.models.dataset_snapshot import (
     DatasetSnapshot,
     DatasetSnapshotStatus,
 )
+from app.db.models.forecast import (
+    ForecastBatch,
+    ForecastBatchStatus,
+    ForecastPoint,
+)
 from app.db.models.model_run import (
     BacktestFold,
     ModelRun,
@@ -13,6 +18,7 @@ from app.db.models.model_run import (
     ModelSelectionStatus,
 )
 from app.db.models.model_artifact import (
+    IntervalModelActivation,
     ModelActivation,
     ModelArtifact,
     ModelArtifactStatus,
@@ -38,9 +44,13 @@ __all__ = [
     "DatasetSnapshot",
     "DatasetSnapshotStatus",
     "Geolocation",
+    "ForecastBatch",
+    "ForecastBatchStatus",
+    "ForecastPoint",
     "ImportBatch",
     "ImportError",
     "ImportStatus",
+    "IntervalModelActivation",
     "ModelRun",
     "ModelRunStatus",
     "ModelActivation",

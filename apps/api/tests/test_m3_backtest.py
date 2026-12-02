@@ -6,6 +6,9 @@ from app.modules.backtests.features.direct_decomposition import (
     build_decomposition_training_data,
 )
 from app.modules.backtests.models.orders_aov import OrdersAovModel
+from app.modules.backtests.models.orders_aov_artifact import (
+    fit_orders_aov_artifact,
+)
 from app.modules.backtests.metrics import calculate_decomposition_metrics
 from app.modules.backtests.types import BacktestDataset, RevenueEvent, SeriesPoint
 
@@ -148,3 +151,37 @@ def test_m3_backtest_persists_components_without_reading_future_actuals() -> Non
     assert component_metrics is not None
     assert component_metrics["orders_mae"] >= 0
     assert component_metrics["aov_mae"] >= 0
+
+
+def test_m3_local_explanation_reconciles_and_limits_shap_features() -> None:
+    dataset = make_decomposition_dataset(days=430)
+    origin = dataset.actuals[394].date
+    fit = fit_orders_aov_artifact(
+        dataset,
+        training_as_of=origin,
+        horizon_days=7,
+        n_estimators=5,
+        learning_rate=0.05,
+        num_leaves=7,
+        max_depth=3,
+        min_child_samples=5,
+        seed=42,
+    )
+    explanation = fit.artifact.explain(
+        dataset,
+        RevenueAsOfIndex(dataset.revenue_events),
+        origin,
+        origin + timedelta(days=1),
+        top_n=5,
+    )
+
+    assert len(explanation["orders"]["top_contributions"]) <= 5
+    assert len(explanation["aov"]["top_contributions"]) <= 5
+    assert explanation["orders"]["contribution_scale"] == "raw_log_rate"
+    assert explanation["orders"]["shap_additivity_error"] < 1e-8
+    assert explanation["aov"]["shap_additivity_error"] < 1e-8
+    assert explanation["reconciliation_error"] < 1e-8
+    assert explanation["predicted_revenue"] == (
+        explanation["orders"]["predicted_value"]
+        * explanation["aov"]["predicted_value"]
+    )

@@ -15,6 +15,11 @@ from app.modules.backtests.models.orders_aov_artifact import (
     OrdersAovFitResult,
     fit_orders_aov_artifact,
 )
+from app.modules.backtests.models.ensemble import ENSEMBLE_FEATURE_SCHEMA_HASH
+from app.modules.backtests.models.weighted_ensemble_artifact import (
+    WeightedEnsembleArtifact,
+    WeightedEnsembleFitResult,
+)
 from app.modules.backtests.queue import get_backtest_dispatcher
 from app.modules.backtests.schemas import ModelSelectionRequest
 from app.modules.backtests.selection_service import ModelSelectionService
@@ -55,6 +60,18 @@ class MemoryArtifactStore:
     def load_m3(self, relative_path: str, expected_sha256: str) -> OrdersAovArtifact:
         return OrdersAovArtifact("orders", "aov", 30)
 
+    def write_m4(self, **kwargs) -> StoredArtifact:
+        return StoredArtifact(
+            relative_path="fingerprint/selection-1/artifact-1-m4",
+            sha256="c" * 64,
+            metadata={**kwargs["metadata"], "format": "test-m4"},
+        )
+
+    def load_m4(
+        self, relative_path: str, expected_sha256: str
+    ) -> WeightedEnsembleArtifact:
+        return WeightedEnsembleArtifact("direct", "orders", "aov", 7, 0.3)
+
     def verify(self, relative_path: str, expected_sha256: str) -> str:
         if self.verify_error is not None:
             raise self.verify_error
@@ -87,6 +104,21 @@ def fake_fit(*args, **kwargs) -> OrdersAovFitResult:
     return OrdersAovFitResult(
         artifact=OrdersAovArtifact("orders", "aov", kwargs["horizon_days"]),
         metadata={
+            "orders_training_rows": 100,
+            "aov_training_rows": 90,
+            "verification_prediction_count": kwargs["horizon_days"],
+            "verification_max_abs_error": 0.0,
+        },
+    )
+
+
+def fake_m4_fit(*args, **kwargs) -> WeightedEnsembleFitResult:
+    return WeightedEnsembleFitResult(
+        artifact=WeightedEnsembleArtifact(
+            "direct", "orders", "aov", kwargs["horizon_days"], kwargs["alpha"]
+        ),
+        metadata={
+            "direct_training_rows": 100,
             "orders_training_rows": 100,
             "aov_training_rows": 90,
             "verification_prediction_count": kwargs["horizon_days"],
@@ -237,6 +269,66 @@ def test_activation_requires_valid_succeeded_artifact(
     with pytest.raises(AppError) as error:
         broken.activate_run(run.id, user)
     assert error.value.code == "ARTIFACT_INTEGRITY_FAILED"
+
+
+def test_m4_artifact_round_trip_preserves_selected_alpha(tmp_path) -> None:
+    store = ArtifactStore(tmp_path)
+    artifact = WeightedEnsembleArtifact(
+        direct_model="direct-model",
+        orders_model="orders-model",
+        aov_model="aov-model",
+        horizon_days=7,
+        alpha=0.3,
+    )
+    stored = store.write_m4(
+        artifact_id=3,
+        selection_id=2,
+        training_key="a" * 64,
+        dataset_fingerprint="b" * 64,
+        artifact=artifact,
+        metadata={"horizon_days": 7, "model_code": "M4"},
+    )
+
+    assert store.load_point("M4", stored.relative_path, stored.sha256) == artifact
+    (tmp_path / stored.relative_path / "direct.txt").write_text("changed")
+    with pytest.raises(ValueError, match="checksum"):
+        store.verify(stored.relative_path, stored.sha256)
+
+
+def test_selected_m4_can_train_and_activate(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user, runs = seed_candidates(db_session)
+    selected = ModelSelectionService(db_session).select(
+        ModelSelectionRequest(run_ids=[run.id for run in runs]), user
+    )
+    selection = ModelSelectionService(db_session).repository.get_selection(selected.id)
+    assert selection is not None
+    runs[4].config_json = {
+        **runs[4].config_json,
+        "feature_schema_hash": ENSEMBLE_FEATURE_SCHEMA_HASH,
+    }
+    selection.selected_run_id = runs[4].id
+    selection.status = ModelSelectionStatus.HOLDOUT_SUCCEEDED.value
+    selection.holdout_metrics_json = {"wape": 7.0}
+    db_session.commit()
+    db_session.expire_all()
+
+    store = MemoryArtifactStore()
+    service = ModelTrainingService(db_session, TrainDispatcher(), store)
+    queued = service.enqueue(selection.id, user)
+    assert queued.model_code == "M4"
+    monkeypatch.setattr(
+        "app.modules.backtests.training_service.fit_weighted_ensemble_artifact",
+        fake_m4_fit,
+    )
+    completed = service.execute(queued.id)
+
+    assert completed.status == ModelArtifactStatus.SUCCEEDED.value
+    assert completed.metadata is not None
+    assert completed.metadata["artifact_version"] == "m4-final-v1"
+    assert completed.metadata["config"]["alpha"] == 0.0
+    assert service.activate_run(runs[4].id, user).is_active is True
 
 
 def test_training_and_activation_api_roles(

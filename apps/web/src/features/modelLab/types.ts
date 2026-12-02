@@ -192,7 +192,7 @@ export type ModelArtifact = {
   status: RunStatus;
   selection_id: number;
   source_run_id: number;
-  model_code: ModelCode;
+  model_code: ModelCode | "Q1";
   dataset_fingerprint: string;
   snapshot_id: number;
   target: string;

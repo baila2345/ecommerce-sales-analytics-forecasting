@@ -667,3 +667,191 @@ describe("M0 Model Lab", () => {
     );
   });
 });
+
+describe("Forecast Center", () => {
+  it("creates, polls, and renders a forecast with point and interval lineage", async () => {
+    window.history.replaceState({}, "", "/forecasts");
+    sessionStorage.setItem("sales_analytics_access_token", "existing-token");
+    const fingerprint = "a".repeat(64);
+    const snapshot = {
+      id: 2,
+      fingerprint,
+      status: "ready",
+      source_checksums: {},
+      rules_version: "daily-sales-v2",
+      quality_policy_version: "olist-ml-quality-v1",
+      source_timezone: "source-local-brazil",
+      maturity_days: 30,
+      source_min_date: "2016-09-04",
+      source_max_date: "2018-10-17",
+      mature_until: "2018-08-29",
+      daily_sales_days: 725,
+      mature_days: 725,
+      sales_value: 1000000,
+      orders_count: 90000,
+      customer_days: 90000,
+      items_count: 100000,
+      created_at: "2026-11-12T00:00:00",
+      completed_at: "2026-11-12T00:01:00",
+    };
+    const artifact = (id: number, modelCode: string) => ({
+      id,
+      status: "succeeded",
+      selection_id: 7,
+      source_run_id: id + 10,
+      model_code: modelCode,
+      is_active: true,
+      training_as_of: "2018-09-28",
+      label_cutoff: "2018-08-29",
+      error: null,
+    });
+    const readiness = {
+      dataset_fingerprint: fingerprint,
+      target: "revenue",
+      horizon_days: 30,
+      ready: true,
+      origin_date: "2018-09-28",
+      feature_cutoff_date: "2018-08-29",
+      point_artifact: artifact(21, "M3"),
+      interval_artifact: artifact(22, "Q1"),
+      interval_candidate: artifact(22, "Q1"),
+      blockers: [],
+    };
+    const batch = {
+      id: 41,
+      status: "queued",
+      batch_key: "b".repeat(64),
+      snapshot_id: 2,
+      dataset_fingerprint: fingerprint,
+      target: "revenue",
+      horizon_days: 30,
+      origin_date: "2018-09-28",
+      feature_cutoff_date: "2018-08-29",
+      point_model_run_id: 31,
+      point_artifact_id: 21,
+      interval_model_run_id: 32,
+      interval_artifact_id: 22,
+      forecast_policy_version: "point-m3+quantile-q1-v1",
+      points: [],
+      job_id: "forecast-41",
+      error: null,
+      created_at: "2026-12-02T00:00:00",
+      started_at: "2026-12-02T00:00:00",
+      generated_at: null,
+      completed_at: null,
+    };
+    const succeeded = {
+      ...batch,
+      status: "succeeded",
+      points: [
+        { forecast_date: "2018-09-29", actual_value: null, point_value: 100, p10: 80, p50: 98, p90: 120 },
+        { forecast_date: "2018-09-30", actual_value: null, point_value: 110, p10: 85, p50: 105, p90: 130 },
+        { forecast_date: "2018-10-01", actual_value: null, point_value: 105, p10: 82, p50: 102, p90: 126 },
+      ],
+      generated_at: "2026-12-02T00:01:00",
+      completed_at: "2026-12-02T00:01:00",
+    };
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(userProfile));
+      if (url.includes("/datasets/snapshots/latest")) return Promise.resolve(jsonResponse(snapshot));
+      if (url.includes("/forecasts/readiness")) return Promise.resolve(jsonResponse(readiness));
+      if (url.endsWith("/api/v1/forecasts") && init?.method === "POST") return Promise.resolve(jsonResponse(batch, 202));
+      if (url.includes("/forecasts/41/explanations")) return Promise.resolve(jsonResponse({
+        batch_id: 41,
+        forecast_date: "2018-09-29",
+        point_model_run_id: 31,
+        point_artifact_id: 21,
+        model_code: "M3",
+        supported: true,
+        message: null,
+        decomposition: {
+          reference_from: "2018-08-02",
+          reference_to: "2018-08-29",
+          reference_policy: "mature_component_mean_28_v1",
+          baseline_revenue: 90,
+          predicted_revenue: 100,
+          orders_contribution: 6,
+          aov_contribution: 4,
+          reconciliation_error: 0,
+          orders: { predicted_value: 2, baseline_value: 1.8, base_value: 1.7, raw_prediction: 2, contribution_scale: "raw_log_rate", shap_additivity_error: 0, top_contributions: [{ feature_name: "lead_day", feature_value: 1, contribution: 0.3 }] },
+          aov: { predicted_value: 50, baseline_value: 50, base_value: 48, raw_prediction: 50, contribution_scale: "normalized_aov_score", shap_additivity_error: 0, top_contributions: [{ feature_name: "aov_growth_7", feature_value: 0.1, contribution: 2 }] },
+        },
+      }));
+      if (url.endsWith("/forecasts/41")) return Promise.resolve(jsonResponse(succeeded));
+      if (url.includes("/api/v1/forecasts?")) return Promise.resolve(jsonResponse([]));
+      return Promise.resolve(jsonResponse({}, 404));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "Forecast Center" })).toBeInTheDocument();
+    expect(await screen.findByText("Sẵn sàng tạo forecast")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Tạo forecast 30 ngày" }));
+
+    expect(await screen.findByRole("heading", { name: "Chi tiết forecast" }, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.getAllByText("Chưa mature")).toHaveLength(3);
+    expect(screen.getByText("Run #31 · Artifact #21")).toBeInTheDocument();
+    await user.click(screen.getAllByRole("button", { name: "Giải thích" })[0]);
+    expect(await screen.findByRole("heading", { name: "Điều gì đóng góp vào dự đoán?" })).toBeInTheDocument();
+    expect(screen.getByText(/không phải quan hệ nhân quả/)).toBeInTheDocument();
+    const createCall = fetchMock.mock.calls.find(
+      ([url, options]) => String(url).endsWith("/api/v1/forecasts") && options?.method === "POST",
+    );
+    expect(JSON.parse(String(createCall?.[1]?.body))).toMatchObject({
+      dataset_fingerprint: fingerprint,
+      horizon_days: 30,
+      origin_date: "2018-09-28",
+    });
+  });
+});
+
+describe("Monitoring", () => {
+  it("shows mature-only metrics and rule-based alerts", async () => {
+    window.history.replaceState({}, "", "/monitoring");
+    sessionStorage.setItem("sales_analytics_access_token", "existing-token");
+    const fingerprint = "a".repeat(64);
+    const forecast = {
+      id: 41,
+      status: "succeeded",
+      point_model_run_id: 31,
+      horizon_days: 30,
+      origin_date: "2018-09-28",
+    };
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(userProfile));
+      if (url.includes("/datasets/snapshots/latest")) return Promise.resolve(jsonResponse({ fingerprint }));
+      if (url.includes("/api/v1/forecasts?")) return Promise.resolve(jsonResponse(url.includes("horizon_days=30") ? [forecast] : []));
+      if (url.includes("/api/v1/monitoring?")) return Promise.resolve(jsonResponse({
+        point_model_run_id: 31,
+        dataset_fingerprint: fingerprint,
+        horizon_days: 30,
+        window_days: 30,
+        observed_from: "2018-09-29",
+        observed_to: "2018-10-03",
+        prediction_count: 5,
+        actual_count: 5,
+        actual_coverage: 1,
+        mae: 10,
+        rmse: 12,
+        wape: 42,
+        mean_bias: 5,
+        interval_coverage_p10_p90: 0.6,
+        mean_interval_width: 40,
+        status: "warning",
+        alerts: [{ code: "HIGH_WAPE", severity: "warning", message: "WAPE vượt ngưỡng cảnh báo đã cấu hình.", value: 42, threshold: 35 }],
+      }));
+      return Promise.resolve(jsonResponse({}, 404));
+    }));
+
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "Monitoring" })).toBeInTheDocument();
+    expect(await screen.findByText("42%")).toBeInTheDocument();
+    expect(screen.getByText("HIGH_WAPE")).toBeInTheDocument();
+    expect(screen.getByText("Cần theo dõi")).toBeInTheDocument();
+  });
+});

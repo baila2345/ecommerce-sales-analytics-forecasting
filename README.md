@@ -244,7 +244,7 @@ origin chỉ dùng đơn đã giao trước origin, train kết thúc tại
 `origin - maturity_days`; holdout cuối 90 ngày không tham gia tuning. Worker dùng
 JSON serializer; Redis chỉ bind localhost trong môi trường phát triển.
 
-Frontend `/model-lab` cho phép admin/analyst cấu hình và chạy M0–M3, polling
+Frontend `/model-lab` cho phép admin/analyst cấu hình và chạy M0–M4, polling
 trạng thái worker, hiển thị lỗi fold, fingerprint, MAE/RMSE/WAPE, biểu đồ
 actual–prediction, decomposition Orders/AOV của M3, metric từng fold và bảng so
 sánh. Manager chỉ được xem.
@@ -296,8 +296,39 @@ artifact gần nhất và model active được tải lại từ API khi refresh
 
 ## Kế hoạch phát triển tiếp theo
 
-1. Thêm quantile P10/P50/P90, Forecast API và Forecast Center.
-2. Bổ sung explain/monitoring, E2E và báo cáo thực nghiệm.
+Migration `0009` tạo persistence cho forecast batch/point; migration `0010` tạo
+activation riêng cho interval artifact và `0011` mở model run `Q1` độc lập.
+Quantile LightGBM dùng ba objective alpha
+`0.1/0.5/0.9`, sửa crossing bằng pointwise rearrangement và lưu pinball, coverage
+P10–P90 cùng mean width trên validation. API hiện có:
+
+- `POST /api/v1/models/quantiles/trains`, polling quantile artifact và admin
+  activation qua nhóm `/api/v1/models/quantiles`;
+- `GET /api/v1/forecasts/readiness` để kiểm tra origin, point/interval lineage,
+  Q1 candidate và blocker trước khi tạo forecast;
+- `POST /api/v1/forecasts`, `GET /api/v1/forecasts` và
+  `GET /api/v1/forecasts/{id}` cho forecast job idempotent;
+- `GET /api/v1/forecasts/{id}/explanations` cho decomposition Orders/AOV và
+  local SHAP M3 theo ngày;
+- `GET /api/v1/monitoring` cho actual coverage, MAE/RMSE/WAPE, bias, interval
+  coverage/width và cảnh báo theo cửa sổ.
+
+Forecast Center tại `/forecasts` cho phép chọn horizon 7/30, xem readiness,
+train/poll/activate Q1 theo quyền, tạo/poll forecast, xem dải P10–P90, point/P50,
+actual, lineage, lịch sử batch và explanation theo ngày. Trang `/monitoring` chỉ
+tính metric từ actual trưởng thành; mỗi actual lưu snapshot nguồn và không bị ghi
+đè sau khi đã reconcile. Manager có quyền xem; analyst có thể train/tạo forecast;
+chỉ admin được activate interval artifact.
+
+Forecast chỉ được enqueue khi point và interval artifact active có cùng
+fingerprint, horizon và `training_as_of = origin_date`. Lineage horizon 7 đã hoàn
+tất ngày 02/12/2026: selection #2 chọn M4 run #29 với `alpha=0,3` (validation
+WAPE `16,36%`), sealed holdout WAPE `27,65%`, point artifact #3 và Q1 artifact
+#4 active cùng origin 28/09/2018/cutoff 29/08/2018. Forecast batch #1 đã sinh đủ
+7 điểm và giữ riêng run/artifact lineage của point và interval. Bước tiếp theo:
+
+1. Bổ sung browser E2E end-to-end với artifact thật và báo cáo thực nghiệm.
+2. Triển khai RFM/Analytics mở rộng theo phase 9.
 
 Chi tiết và trạng thái từng gate nằm trong `docs/TECH_PLAN_CODE.md`. Quy tắc bắt
 buộc về cấu trúc module, an toàn dữ liệu/job, ML leakage và verification nằm trong

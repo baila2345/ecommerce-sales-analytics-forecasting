@@ -24,8 +24,12 @@ from app.modules.backtests.artifact_store import ArtifactStore
 from app.modules.backtests.features.direct_decomposition import (
     DECOMPOSITION_FEATURE_SCHEMA_HASH,
 )
+from app.modules.backtests.models.ensemble import ENSEMBLE_FEATURE_SCHEMA_HASH
 from app.modules.backtests.models.orders_aov_artifact import (
     fit_orders_aov_artifact,
+)
+from app.modules.backtests.models.weighted_ensemble_artifact import (
+    fit_weighted_ensemble_artifact,
 )
 from app.modules.backtests.queue import BacktestDispatcher
 from app.modules.backtests.repository import BacktestRepository
@@ -36,7 +40,7 @@ from app.modules.backtests.service import BacktestService
 class ModelTrainingService:
     FIT_POLICY_VERSION = "final-fit-all-mature-v2-boundary-safe"
     TRAIN_TIMEOUT = timedelta(minutes=65)
-    SUPPORTED_MODEL_CODE = "M3"
+    SUPPORTED_MODEL_CODES = ("M3", "M4")
 
     def __init__(
         self,
@@ -154,7 +158,16 @@ class ModelTrainingService:
 
     def latest_for_selection(self, selection_id: int) -> ModelArtifactResponse:
         self._expire_stale_artifacts()
-        artifact = self.repository.latest_artifact_for_selection(selection_id)
+        selection = self.repository.get_selection(selection_id)
+        if selection is None:
+            raise AppError(
+                status_code=status.HTTP_404_NOT_FOUND,
+                code="MODEL_SELECTION_NOT_FOUND",
+                message="Model selection was not found",
+            )
+        artifact = self.repository.latest_artifact_for_selection(
+            selection_id, model_code=selection.selected_run.model_code
+        )
         if artifact is None:
             raise AppError(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -184,19 +197,39 @@ class ModelTrainingService:
             run = artifact.source_run
             config = run.config_json
             dataset = self.repository.backtest_dataset(artifact.snapshot_id)
-            result = fit_orders_aov_artifact(
-                dataset,
-                training_as_of=artifact.training_as_of,
-                horizon_days=artifact.horizon_days,
-                n_estimators=int(config["m3_n_estimators"]),
-                learning_rate=float(config["m3_learning_rate"]),
-                num_leaves=int(config["m3_num_leaves"]),
-                max_depth=int(config["m3_max_depth"]),
-                min_child_samples=int(config["m3_min_child_samples"]),
-                seed=int(config["m3_seed"]),
-            )
+            m3_config = self._model_config(config, "m3")
+            if run.model_code == "M3":
+                result = fit_orders_aov_artifact(
+                    dataset,
+                    training_as_of=artifact.training_as_of,
+                    horizon_days=artifact.horizon_days,
+                    **m3_config,
+                )
+                artifact_version = "m3-final-v1"
+                feature_schema_hash = DECOMPOSITION_FEATURE_SCHEMA_HASH
+                artifact_config = m3_config
+            else:
+                selected_alpha = config.get("selected_alpha")
+                if selected_alpha is None:
+                    raise ValueError("M4 selected alpha is missing")
+                m2_config = self._model_config(config, "m2")
+                result = fit_weighted_ensemble_artifact(
+                    dataset,
+                    training_as_of=artifact.training_as_of,
+                    horizon_days=artifact.horizon_days,
+                    alpha=float(selected_alpha),
+                    m2_config=m2_config,
+                    m3_config=m3_config,
+                )
+                artifact_version = "m4-final-v1"
+                feature_schema_hash = ENSEMBLE_FEATURE_SCHEMA_HASH
+                artifact_config = {
+                    "alpha": float(selected_alpha),
+                    "m2": m2_config,
+                    "m3": m3_config,
+                }
             metadata = {
-                "artifact_version": "m3-final-v1",
+                "artifact_version": artifact_version,
                 "selection_id": selection.id,
                 "selection_key": selection.selection_key,
                 "source_run_id": run.id,
@@ -204,19 +237,12 @@ class ModelTrainingService:
                 "snapshot_id": artifact.snapshot_id,
                 "model_code": artifact.model_code,
                 "model_version": config["model_version"],
-                "feature_schema_hash": DECOMPOSITION_FEATURE_SCHEMA_HASH,
+                "feature_schema_hash": feature_schema_hash,
                 "fit_policy_version": artifact.fit_policy_version,
                 "training_as_of": artifact.training_as_of.isoformat(),
                 "label_cutoff": artifact.label_cutoff.isoformat(),
                 "horizon_days": artifact.horizon_days,
-                "config": {
-                    "n_estimators": int(config["m3_n_estimators"]),
-                    "learning_rate": float(config["m3_learning_rate"]),
-                    "num_leaves": int(config["m3_num_leaves"]),
-                    "max_depth": int(config["m3_max_depth"]),
-                    "min_child_samples": int(config["m3_min_child_samples"]),
-                    "seed": int(config["m3_seed"]),
-                },
+                "config": artifact_config,
                 "library_versions": {
                     "python": platform.python_version(),
                     "lightgbm": version("lightgbm"),
@@ -227,7 +253,12 @@ class ModelTrainingService:
                 "holdout_metrics_scope": "selected recipe before final refit",
                 **result.metadata,
             }
-            stored = self.artifact_store.write_m3(
+            write_artifact = (
+                self.artifact_store.write_m3
+                if run.model_code == "M3"
+                else self.artifact_store.write_m4
+            )
+            stored = write_artifact(
                 artifact_id=artifact.id,
                 selection_id=selection.id,
                 training_key=artifact.training_key,
@@ -235,10 +266,10 @@ class ModelTrainingService:
                 artifact=result.artifact,
                 metadata=metadata,
             )
-            self.artifact_store.load_m3(
-                stored.relative_path,
-                stored.sha256,
-            )
+            if run.model_code == "M3":
+                self.artifact_store.load_m3(stored.relative_path, stored.sha256)
+            else:
+                self.artifact_store.load_m4(stored.relative_path, stored.sha256)
             artifact.artifact_path = stored.relative_path
             artifact.artifact_sha256 = stored.sha256
             artifact.metadata_json = stored.metadata
@@ -284,7 +315,9 @@ class ModelTrainingService:
                 code="MODEL_RUN_NOT_FOUND",
                 message="Model run was not found",
             )
-        artifact = self.repository.latest_succeeded_artifact_for_run(run_id)
+        artifact = self.repository.latest_succeeded_artifact_for_run(
+            run_id
+        )
         if artifact is None:
             raise AppError(
                 status_code=status.HTTP_409_CONFLICT,
@@ -395,17 +428,22 @@ class ModelTrainingService:
                 message="The sealed holdout must succeed before final training",
             )
         run = selection.selected_run
-        if run.model_code != cls.SUPPORTED_MODEL_CODE:
+        if run.model_code not in cls.SUPPORTED_MODEL_CODES:
             raise AppError(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 code="FINAL_TRAIN_MODEL_UNSUPPORTED",
-                message="Final artifact training currently supports selected M3 only",
+                message="Final artifact training supports selected M3 or M4 only",
             )
+        expected_schema = (
+            DECOMPOSITION_FEATURE_SCHEMA_HASH
+            if run.model_code == "M3"
+            else ENSEMBLE_FEATURE_SCHEMA_HASH
+        )
         if (
             run.config_json.get("model_version")
             != BacktestService.MODEL_VERSIONS[run.model_code]
             or run.config_json.get("feature_schema_hash")
-            != DECOMPOSITION_FEATURE_SCHEMA_HASH
+            != expected_schema
         ):
             raise AppError(
                 status_code=status.HTTP_409_CONFLICT,
@@ -427,7 +465,10 @@ class ModelTrainingService:
         return sha256(canonical.encode("utf-8")).hexdigest()
 
     def _expire_stale_artifacts(self) -> None:
-        stale = self.repository.stale_artifacts(utc_now() - self.TRAIN_TIMEOUT)
+        stale = self.repository.stale_artifacts(
+            utc_now() - self.TRAIN_TIMEOUT,
+            model_codes=self.SUPPORTED_MODEL_CODES,
+        )
         if not stale:
             return
         for artifact in stale:
@@ -439,6 +480,17 @@ class ModelTrainingService:
             }
             artifact.completed_at = utc_now()
         self.session.commit()
+
+    @staticmethod
+    def _model_config(config: dict, prefix: str) -> dict[str, int | float]:
+        return {
+            "n_estimators": int(config[f"{prefix}_n_estimators"]),
+            "learning_rate": float(config[f"{prefix}_learning_rate"]),
+            "num_leaves": int(config[f"{prefix}_num_leaves"]),
+            "max_depth": int(config[f"{prefix}_max_depth"]),
+            "min_child_samples": int(config[f"{prefix}_min_child_samples"]),
+            "seed": int(config[f"{prefix}_seed"]),
+        }
 
     def _response(self, artifact: ModelArtifact) -> ModelArtifactResponse:
         return ModelArtifactResponse(

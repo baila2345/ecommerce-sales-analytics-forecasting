@@ -71,6 +71,104 @@ class OrdersAovArtifact:
             ],
         )
 
+    def explain(
+        self,
+        dataset: BacktestDataset,
+        index: RevenueAsOfIndex,
+        origin_date: date,
+        forecast_date: date,
+        *,
+        top_n: int = 8,
+    ) -> dict[str, Any]:
+        """Explain one M3 prediction without treating SHAP as causal."""
+        from lightgbm import Booster
+        from pandas import DataFrame
+
+        if not 1 <= top_n <= 20:
+            raise ValueError("top_n must be between 1 and 20")
+        features = build_decomposition_forecast_data(
+            dataset,
+            index,
+            origin_date,
+            [forecast_date],
+        )
+
+        def component(
+            model: str,
+            row: list[float],
+            feature_names: tuple[str, ...],
+            scale: float,
+            contribution_scale: str,
+        ) -> dict[str, Any]:
+            frame = DataFrame([row], columns=list(feature_names))
+            booster = Booster(model_str=model)
+            predicted_value = float(booster.predict(frame)[0]) * scale
+            raw_prediction = float(booster.predict(frame, raw_score=True)[0])
+            contributions = booster.predict(frame, pred_contrib=True)[0]
+            native = [float(value) for value in contributions]
+            ranked = sorted(
+                zip(feature_names, row, native[:-1], strict=True),
+                key=lambda item: abs(item[2]),
+                reverse=True,
+            )[:top_n]
+            return {
+                "predicted_value": max(0.0, predicted_value),
+                "baseline_value": scale,
+                "base_value": native[-1],
+                "raw_prediction": raw_prediction,
+                "contribution_scale": contribution_scale,
+                "shap_additivity_error": abs(raw_prediction - sum(native)),
+                "top_contributions": [
+                    {
+                        "feature_name": name,
+                        "feature_value": float(value),
+                        "contribution": contribution,
+                    }
+                    for name, value, contribution in ranked
+                ],
+            }
+
+        orders = component(
+            self.orders_model,
+            features.orders_rows[0],
+            ORDERS_FEATURE_NAMES,
+            features.orders_scale,
+            "raw_log_rate",
+        )
+        aov = component(
+            self.aov_model,
+            features.aov_rows[0],
+            AOV_FEATURE_NAMES,
+            features.aov_scale,
+            "normalized_aov_score",
+        )
+        baseline_revenue = features.orders_scale * features.aov_scale
+        predicted_revenue = (
+            orders["predicted_value"] * aov["predicted_value"]
+        )
+        orders_contribution = (
+            orders["predicted_value"] - features.orders_scale
+        ) * features.aov_scale
+        aov_contribution = orders["predicted_value"] * (
+            aov["predicted_value"] - features.aov_scale
+        )
+        reconciled = (
+            baseline_revenue + orders_contribution + aov_contribution
+        )
+        reference_to = origin_date - timedelta(days=dataset.maturity_days)
+        return {
+            "reference_from": reference_to - timedelta(days=27),
+            "reference_to": reference_to,
+            "reference_policy": "mature_component_mean_28_v1",
+            "baseline_revenue": baseline_revenue,
+            "predicted_revenue": predicted_revenue,
+            "orders_contribution": orders_contribution,
+            "aov_contribution": aov_contribution,
+            "reconciliation_error": abs(predicted_revenue - reconciled),
+            "orders": orders,
+            "aov": aov,
+        }
+
 
 @dataclass(frozen=True)
 class OrdersAovFitResult:

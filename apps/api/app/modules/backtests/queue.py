@@ -17,6 +17,10 @@ class BacktestDispatcher(Protocol):
 
     def enqueue_train(self, artifact_id: int) -> str: ...
 
+    def enqueue_quantile(self, artifact_id: int) -> str: ...
+
+    def enqueue_forecast(self, batch_id: int) -> str: ...
+
 
 class RQBacktestDispatcher:
     def __init__(self) -> None:
@@ -60,6 +64,24 @@ class RQBacktestDispatcher:
             job_timeout=3600,
             result_ttl=86400,
             failure_ttl=604800,
+        )
+        return job.id
+
+    def enqueue_quantile(self, artifact_id: int) -> str:
+        from app.modules.backtests.jobs import execute_quantile_train_job
+
+        job = self.queue.enqueue(
+            execute_quantile_train_job, artifact_id, job_timeout=3600,
+            result_ttl=86400, failure_ttl=604800,
+        )
+        return job.id
+
+    def enqueue_forecast(self, batch_id: int) -> str:
+        from app.modules.backtests.jobs import execute_forecast_job
+
+        job = self.queue.enqueue(
+            execute_forecast_job, batch_id, job_timeout=600,
+            result_ttl=86400, failure_ttl=604800,
         )
         return job.id
 

@@ -140,3 +140,37 @@ class ModelActivation(Base):
 
     artifact: Mapped[ModelArtifact] = relationship()
     activated_by: Mapped[User | None] = relationship()
+
+
+class IntervalModelActivation(Base):
+    __tablename__ = "interval_model_activations"
+    __table_args__ = (
+        CheckConstraint("horizon_days IN (7, 30)", name="horizon_days"),
+        UniqueConstraint(
+            "target", "horizon_days", name="uq_interval_activations_target_horizon"
+        ),
+        UniqueConstraint("artifact_id", name="uq_interval_activations_artifact_id"),
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True
+    )
+    target: Mapped[str] = mapped_column(String(30), nullable=False)
+    horizon_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    artifact_id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        ForeignKey("model_artifacts.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    activated_by_id: Mapped[int | None] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    activated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utc_now, server_default=func.current_timestamp()
+    )
+
+    artifact: Mapped[ModelArtifact] = relationship()
+    activated_by: Mapped[User | None] = relationship()

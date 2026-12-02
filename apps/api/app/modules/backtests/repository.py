@@ -10,6 +10,7 @@ from app.db.models import (
     DatasetSnapshot,
     ModelRun,
     ModelActivation,
+    IntervalModelActivation,
     ModelArtifact,
     ModelSelection,
     Order,
@@ -187,11 +188,15 @@ class BacktestRepository:
         )
 
     def latest_artifact_for_selection(
-        self, selection_id: int
+        self, selection_id: int, *, model_code: str | None = None
     ) -> ModelArtifact | None:
+        statement = select(ModelArtifact).where(
+            ModelArtifact.selection_id == selection_id
+        )
+        if model_code is not None:
+            statement = statement.where(ModelArtifact.model_code == model_code)
         return self.session.scalar(
-            select(ModelArtifact)
-            .where(ModelArtifact.selection_id == selection_id)
+            statement
             .order_by(ModelArtifact.created_at.desc(), ModelArtifact.id.desc())
             .limit(1)
             .options(
@@ -200,15 +205,41 @@ class BacktestRepository:
             )
         )
 
-    def latest_succeeded_artifact_for_run(
-        self, run_id: int
-    ) -> ModelArtifact | None:
-        return self.session.scalar(
-            select(ModelArtifact)
+    def interval_activation(
+        self, *, target: str, horizon_days: int, for_update: bool = False
+    ) -> IntervalModelActivation | None:
+        statement = (
+            select(IntervalModelActivation)
             .where(
-                ModelArtifact.source_run_id == run_id,
-                ModelArtifact.status == "succeeded",
+                IntervalModelActivation.target == target,
+                IntervalModelActivation.horizon_days == horizon_days,
             )
+            .options(selectinload(IntervalModelActivation.artifact))
+        )
+        if for_update:
+            statement = statement.with_for_update()
+        return self.session.scalar(statement)
+
+    def interval_activation_for_artifact(
+        self, artifact_id: int
+    ) -> IntervalModelActivation | None:
+        return self.session.scalar(
+            select(IntervalModelActivation).where(
+                IntervalModelActivation.artifact_id == artifact_id
+            )
+        )
+
+    def latest_succeeded_artifact_for_run(
+        self, run_id: int, *, model_code: str | None = None
+    ) -> ModelArtifact | None:
+        statement = select(ModelArtifact).where(
+            ModelArtifact.source_run_id == run_id,
+            ModelArtifact.status == "succeeded",
+        )
+        if model_code is not None:
+            statement = statement.where(ModelArtifact.model_code == model_code)
+        return self.session.scalar(
+            statement
             .order_by(ModelArtifact.completed_at.desc(), ModelArtifact.id.desc())
             .limit(1)
             .options(
@@ -217,15 +248,24 @@ class BacktestRepository:
             )
         )
 
-    def stale_artifacts(self, cutoff: datetime) -> list[ModelArtifact]:
+    def stale_artifacts(
+        self,
+        cutoff: datetime,
+        *,
+        model_code: str | None = None,
+        model_codes: tuple[str, ...] | None = None,
+    ) -> list[ModelArtifact]:
+        statement = select(ModelArtifact).where(
+            ModelArtifact.status.in_(("queued", "running")),
+            ModelArtifact.started_at.is_not(None),
+            ModelArtifact.started_at < cutoff,
+        )
+        if model_code is not None:
+            statement = statement.where(ModelArtifact.model_code == model_code)
+        if model_codes is not None:
+            statement = statement.where(ModelArtifact.model_code.in_(model_codes))
         return list(
-            self.session.scalars(
-                select(ModelArtifact).where(
-                    ModelArtifact.status.in_(("queued", "running")),
-                    ModelArtifact.started_at.is_not(None),
-                    ModelArtifact.started_at < cutoff,
-                )
-            ).all()
+            self.session.scalars(statement).all()
         )
 
     def activation(

@@ -185,6 +185,10 @@ class FinalTrainRequest(BaseModel):
     selection_id: int = Field(ge=1)
 
 
+class QuantileTrainRequest(BaseModel):
+    selection_id: int = Field(ge=1)
+
+
 class ModelArtifactResponse(BaseModel):
     id: int
     status: str

@@ -15,6 +15,7 @@ from app.modules.backtests.schemas import (
     ModelArtifactResponse,
     ModelSelectionRequest,
     ModelSelectionResponse,
+    QuantileTrainRequest,
 )
 from app.modules.backtests.selection_service import ModelSelectionService
 from app.modules.backtests.queue import (
@@ -23,6 +24,7 @@ from app.modules.backtests.queue import (
 )
 from app.modules.backtests.service import BacktestService
 from app.modules.backtests.training_service import ModelTrainingService
+from app.modules.backtests.quantile_service import QuantileTrainingService
 
 
 router = APIRouter(prefix="/models", tags=["model backtests"])
@@ -247,3 +249,50 @@ def activate_model_run(
     user: User = Depends(holdout_opener),
 ) -> ModelArtifactResponse:
     return ModelTrainingService(session).activate_run(run_id, user)
+
+
+@router.post(
+    "/quantiles/trains", response_model=ModelArtifactResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def train_quantile_model(
+    request: QuantileTrainRequest,
+    session: Session = Depends(get_db),
+    dispatcher: BacktestDispatcher = Depends(get_backtest_dispatcher),
+    user: User = Depends(backtest_runner),
+) -> ModelArtifactResponse:
+    return QuantileTrainingService(session, dispatcher).enqueue(request.selection_id, user)
+
+
+@router.get("/quantiles/trains/latest", response_model=ModelArtifactResponse)
+def get_latest_quantile_train(
+    selection_id: int = Query(ge=1), session: Session = Depends(get_db),
+    _user: User = Depends(backtest_reader),
+) -> ModelArtifactResponse:
+    return QuantileTrainingService(session).latest(selection_id)
+
+
+@router.get("/quantiles/trains/{artifact_id}", response_model=ModelArtifactResponse)
+def get_quantile_train(
+    artifact_id: int, session: Session = Depends(get_db),
+    _user: User = Depends(backtest_reader),
+) -> ModelArtifactResponse:
+    return QuantileTrainingService(session).get(artifact_id)
+
+
+@router.post("/quantiles/{artifact_id}/activate", response_model=ModelArtifactResponse)
+def activate_quantile_artifact(
+    artifact_id: int, session: Session = Depends(get_db),
+    user: User = Depends(holdout_opener),
+) -> ModelArtifactResponse:
+    return QuantileTrainingService(session).activate(artifact_id, user)
+
+
+@router.get("/quantiles/active", response_model=ModelArtifactResponse)
+def get_active_quantile_model(
+    target: Literal["revenue"] = "revenue",
+    horizon_days: Literal[7, 30] = 30,
+    session: Session = Depends(get_db),
+    _user: User = Depends(backtest_reader),
+) -> ModelArtifactResponse:
+    return QuantileTrainingService(session).active(target, horizon_days)

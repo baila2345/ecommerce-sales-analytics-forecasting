@@ -41,7 +41,7 @@ class ModelRun(Base):
     __tablename__ = "model_runs"
     __table_args__ = (
         CheckConstraint(
-            "model_code IN ('M0', 'M1', 'M2', 'M3', 'M4')",
+            "model_code IN ('M0', 'M1', 'M2', 'M3', 'M4', 'Q1')",
             name="model_code",
         ),
         CheckConstraint(
