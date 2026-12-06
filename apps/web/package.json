@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "e2e": "playwright test",
     "preview": "vite preview",
     "typecheck": "tsc -b --pretty false",
     "test": "vitest run"
@@ -16,6 +17,7 @@
     "react-router-dom": "7.18.5"
   },
   "devDependencies": {
+    "@playwright/test": "^1.57.0",
     "@testing-library/jest-dom": "6.6.3",
     "@testing-library/react": "16.1.0",
     "@testing-library/user-event": "14.5.2",

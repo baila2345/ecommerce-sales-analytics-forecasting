@@ -32,6 +32,7 @@ export function AppLayout() {
           )}
           <p className="sidebar__section-label sidebar__section-label--spaced">Phân tích</p>
           <NavLink className={({ isActive }) => `nav-item${isActive ? " nav-item--active" : ""}`} to="/analytics"><span aria-hidden="true">▥</span>Dashboard<small className="nav-done">Mới</small></NavLink>
+          <NavLink className={({ isActive }) => `nav-item${isActive ? " nav-item--active" : ""}`} to="/customers"><span aria-hidden="true">◉</span>Khách hàng<small className="nav-done">RFM</small></NavLink>
           <NavLink className={({ isActive }) => `nav-item${isActive ? " nav-item--active" : ""}`} to="/model-lab"><span aria-hidden="true">⌬</span>Model Lab<small className="nav-done">M0</small></NavLink>
           <NavLink className={({ isActive }) => `nav-item${isActive ? " nav-item--active" : ""}`} to="/forecasts"><span aria-hidden="true">⌁</span>Dự báo<small className="nav-done">Mới</small></NavLink>
           <NavLink className={({ isActive }) => `nav-item${isActive ? " nav-item--active" : ""}`} to="/monitoring"><span aria-hidden="true">◎</span>Monitoring</NavLink>

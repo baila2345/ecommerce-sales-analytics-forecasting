@@ -1,4 +1,5 @@
 from app.db.models.audit_event import AuditEvent
+from app.db.models.customer_analytics import RfmCustomerMetric, RfmSnapshot
 from app.db.models.data_import import ImportBatch, ImportError, ImportStatus
 from app.db.models.dataset_snapshot import (
     DailySale,
@@ -64,6 +65,8 @@ __all__ = [
     "OrderReview",
     "Product",
     "ProductCategory",
+    "RfmCustomerMetric",
+    "RfmSnapshot",
     "Seller",
     "User",
     "UserRole",

@@ -325,10 +325,33 @@ fingerprint, horizon và `training_as_of = origin_date`. Lineage horizon 7 đã 
 tất ngày 02/12/2026: selection #2 chọn M4 run #29 với `alpha=0,3` (validation
 WAPE `16,36%`), sealed holdout WAPE `27,65%`, point artifact #3 và Q1 artifact
 #4 active cùng origin 28/09/2018/cutoff 29/08/2018. Forecast batch #1 đã sinh đủ
-7 điểm và giữ riêng run/artifact lineage của point và interval. Bước tiếp theo:
+7 điểm. Horizon 30 dùng M3 run #17/point artifact #2 và Q1 run #31/artifact #5;
+batch #2 đã sinh đủ 30 điểm từ 29/09 đến 28/10/2018. Cả hai batch đã qua checksum,
+quantile ordering, lineage và idempotency gate. Browser E2E thật cho cả hai horizon
+được đặt tại `apps/web/e2e/forecast-lineage.spec.ts`; báo cáo số liệu validation,
+sealed holdout, Q1 và artifact nằm tại `docs/EXPERIMENT_REPORT.md`.
 
-1. Bổ sung browser E2E end-to-end với artifact thật và báo cáo thực nghiệm.
-2. Triển khai RFM/Analytics mở rộng theo phase 9.
+Chạy browser E2E khi Docker stack và admin đã sẵn sàng:
+
+```bash
+cd apps/web
+npm ci
+npx playwright install chromium
+E2E_ADMIN_EMAIL=... E2E_ADMIN_PASSWORD=... npm run e2e
+```
+
+Phase 9 đã bổ sung Customer Analytics tại `/customers`: RFM snapshot bất biến và
+idempotent theo fingerprint/as-of/window/version, score 1–5 bằng stable-rank
+quintile, segment mapping có version, khách mới/quay lại, so sánh kỳ trước,
+pagination, history và giải thích cutoff. API gồm:
+
+- `POST /api/v1/customers/rfm/snapshots` để materialize snapshot;
+- `GET /api/v1/customers/rfm` để đọc customer-level RFM phân trang;
+- `GET /api/v1/customers/rfm/history` để đọc lịch sử theo fingerprint.
+
+Snapshot thực nghiệm #2 dùng cutoff 29/08/2018 và window 365 ngày, có 72.543
+`customer_unique_id`; request trùng trả cùng snapshot. Bước tiếp theo là Phase 10:
+release/report và fresh-clone rehearsal.
 
 Chi tiết và trạng thái từng gate nằm trong `docs/TECH_PLAN_CODE.md`. Quy tắc bắt
 buộc về cấu trúc module, an toàn dữ liệu/job, ML leakage và verification nằm trong

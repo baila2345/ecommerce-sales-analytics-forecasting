@@ -855,3 +855,89 @@ describe("Monitoring", () => {
     expect(screen.getByText("Cần theo dõi")).toBeInTheDocument();
   });
 });
+
+describe("Customer Analytics", () => {
+  it("creates and renders an idempotent RFM snapshot with lifecycle growth", async () => {
+    window.history.replaceState({}, "", "/customers");
+    sessionStorage.setItem("sales_analytics_access_token", "existing-token");
+    const fingerprint = "a".repeat(64);
+    const historyItem = {
+      id: 9,
+      dataset_fingerprint: fingerprint,
+      as_of_date: "2018-08-29",
+      window_days: 365,
+      window_start_date: "2017-08-30",
+      customer_count: 2,
+      scoring_version: "rfm-stable-rank-v2",
+      segment_rules_version: "rfm-segments-v1",
+      created_at: "2026-12-02T14:00:00",
+    };
+    const report = {
+      ...historyItem,
+      scoring_method: "stable_rank_quintile_v2",
+      cutoff_metadata: {
+        method: "stable_rank_quintile_v2",
+        tie_policy: "customer_unique_id_ascending",
+        metrics: {
+          recency: { direction: "lower_is_better", quantile_values: [10, 20, 30, 40], score_ranges: {} },
+          frequency: { direction: "higher_is_better", quantile_values: [1, 2, 3, 4], score_ranges: {} },
+          monetary: { direction: "higher_is_better", quantile_values: [50, 100, 200, 400], score_ranges: {} },
+        },
+      },
+      segment_rules: { champions: "R>=4 and F>=4 and M>=4" },
+      summary: {
+        current: { date_from: "2017-08-30", date_to: "2018-08-29", customers: 2, new_customers: 1, returning_customers: 1 },
+        previous: { date_from: "2016-08-30", date_to: "2017-08-29", customers: 1, new_customers: 1, returning_customers: 0 },
+        growth_percent: { customers: 100, new_customers: 0, returning_customers: null },
+      },
+      segments: [{ segment: "champions", customers: 1, monetary: 500 }],
+      items: [{
+        customer_unique_id: "anonymous-customer",
+        first_purchase_date: "2017-09-01",
+        last_purchase_date: "2018-08-20",
+        recency_days: 9,
+        frequency: 3,
+        monetary: 500,
+        r_score: 5,
+        f_score: 5,
+        m_score: 5,
+        segment: "champions",
+        lifecycle: "returning",
+      }],
+      total: 2,
+      page: 1,
+      page_size: 20,
+    };
+    let created = false;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(userProfile));
+      if (url.includes("/datasets/snapshots/latest")) return Promise.resolve(jsonResponse({ fingerprint, mature_until: "2018-08-29" }));
+      if (url.includes("/customers/rfm/history")) return Promise.resolve(jsonResponse(created ? [historyItem] : []));
+      if (url.includes("/customers/rfm/snapshots") && init?.method === "POST") {
+        created = true;
+        return Promise.resolve(jsonResponse(report, 201));
+      }
+      return Promise.resolve(jsonResponse({}, 404));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "RFM & vòng đời khách hàng" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Tạo RFM snapshot" }));
+    expect(await screen.findAllByText("Champions")).toHaveLength(2);
+    expect(screen.getByText("anonymous-customer")).toBeInTheDocument();
+    expect(screen.getByText(/Không xác định/)).toBeInTheDocument();
+    expect(screen.getByText("rfm-stable-rank-v2")).toBeInTheDocument();
+    const createCall = fetchMock.mock.calls.find(
+      ([url, options]) => String(url).includes("/customers/rfm/snapshots") && options?.method === "POST",
+    );
+    expect(JSON.parse(String(createCall?.[1]?.body))).toEqual({
+      dataset_fingerprint: fingerprint,
+      as_of_date: "2018-08-29",
+      window_days: 365,
+    });
+  });
+});

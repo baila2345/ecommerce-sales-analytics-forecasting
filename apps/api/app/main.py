@@ -7,6 +7,7 @@ from app.core.middleware import RequestIdMiddleware
 from app.modules.analytics.router import router as analytics_router
 from app.modules.auth.router import router as auth_router
 from app.modules.backtests.router import router as backtests_router
+from app.modules.customers.router import router as customers_router
 from app.modules.data_quality.router import router as data_quality_router
 from app.modules.datasets.router import router as datasets_router
 from app.modules.forecasts.router import router as forecasts_router
@@ -38,6 +39,7 @@ def create_app() -> FastAPI:
     application.include_router(data_quality_router, prefix="/api/v1")
     application.include_router(datasets_router, prefix="/api/v1")
     application.include_router(backtests_router, prefix="/api/v1")
+    application.include_router(customers_router, prefix="/api/v1")
     application.include_router(forecasts_router, prefix="/api/v1")
     application.include_router(monitoring_router, prefix="/api/v1")
 
