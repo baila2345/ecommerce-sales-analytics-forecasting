@@ -107,13 +107,12 @@ export function AnalyticsPage() {
     <main className="analytics-page">
       <header className="analytics-heading">
         <div>
-          <p className="section-label">Business Intelligence</p>
-          <h1>Analytics Dashboard</h1>
-          <p>Hiệu suất bán hàng, khách hàng và vận hành từ dữ liệu Olist.</p>
+          <h1>Phân tích doanh thu</h1>
+          <p>Doanh thu, đơn hàng và hiệu suất giao hàng từ dữ liệu hiện có.</p>
         </div>
         <div className="analytics-heading__status">
           <span aria-hidden="true" />
-          <div><strong>Nguồn dữ liệu Olist</strong><small>Đơn delivered · BRL</small></div>
+          <div><strong>Nguồn dữ liệu Olist</strong><small>Đơn đã giao · R$</small></div>
         </div>
       </header>
 

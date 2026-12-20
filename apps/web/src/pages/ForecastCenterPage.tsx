@@ -35,6 +35,7 @@ const dateFormatter = new Intl.DateTimeFormat("vi-VN", {
   timeZone: "UTC",
 });
 const terminalStatuses = new Set(["succeeded", "failed"]);
+const statusLabels: Record<string, string> = { queued: "Đang chờ", running: "Đang chạy", succeeded: "Hoàn tất", failed: "Thất bại" };
 const blockerLabels: Record<string, string> = {
   ACTIVE_POINT_MODEL_REQUIRED: "Chưa có point model active cho horizon này.",
   ACTIVE_INTERVAL_MODEL_REQUIRED: "Chưa có Quantile LightGBM active.",
@@ -57,7 +58,7 @@ function formatDate(value: string | null): string {
 function errorMessage(error: unknown): string {
   return error instanceof ApiError
     ? error.message
-    : "Không thể tải Forecast Center. Vui lòng thử lại.";
+    : "Không thể tải dự báo. Vui lòng thử lại.";
 }
 
 export function ForecastCenterPage() {
@@ -281,9 +282,8 @@ export function ForecastCenterPage() {
     <main className="forecast-page">
       <header className="forecast-heading">
         <div>
-          <p className="section-label">Revenue planning</p>
-          <h1>Forecast Center</h1>
-          <p>Point forecast và dải Quantile LightGBM P10–P90 theo cùng lineage.</p>
+          <h1>Dự báo doanh thu</h1>
+          <p>Dự báo doanh thu theo ngày, kèm khoảng P10 đến P90 thể hiện mức dao động có thể xảy ra.</p>
         </div>
         <div className="horizon-switch" aria-label="Chọn horizon">
           <button className={horizon === 7 ? "is-active" : ""} type="button" onClick={() => setHorizon(7)}>7 ngày</button>
@@ -297,65 +297,65 @@ export function ForecastCenterPage() {
         <>
           <section className="forecast-readiness-grid">
             <ReadinessCard
-              label="Point model"
+              label="Mô hình dự báo một con số"
               artifact={readiness.point_artifact}
-              empty="Chưa active M3 cho horizon này"
+              empty="Chưa kích hoạt M3 cho khoảng dự báo này"
             />
             <ReadinessCard
-              label="Interval model"
+              label="Mô hình dự báo khoảng P10 đến P90"
               artifact={readiness.interval_artifact ?? readiness.interval_candidate}
-              empty="Chưa train Quantile LightGBM"
+              empty="Chưa huấn luyện mô hình khoảng"
             />
             <article className={`forecast-ready-card ${readiness.ready ? "is-ready" : ""}`}>
-              <span>Forecast gate</span>
-              <strong>{readiness.ready ? "Sẵn sàng tạo forecast" : "Chưa đủ lineage"}</strong>
-              <small>Origin {formatDate(readiness.origin_date)} · cutoff {formatDate(readiness.feature_cutoff_date)}</small>
+              <span>Trạng thái</span>
+              <strong>{readiness.ready ? "Sẵn sàng tạo dự báo" : "Chưa sẵn sàng tạo dự báo"}</strong>
+              <small>Bắt đầu từ {formatDate(readiness.origin_date)} · dữ liệu đến {formatDate(readiness.feature_cutoff_date)}</small>
               <div className="forecast-actions">
-                {canTrainQuantile && <button className="button button--ghost" type="button" disabled={working !== null} onClick={startQuantileTraining}>{working === "quantile" ? "Đang xếp hàng..." : "Train quantile"}</button>}
-                {candidate?.status === "succeeded" && !candidate.is_active && canActivate && <button className="button button--ghost" type="button" disabled={working !== null} onClick={activateInterval}>{working === "activate" ? "Đang activate..." : "Activate interval"}</button>}
-                <button className="button button--primary" type="button" disabled={!readiness.ready || !canOperate || working !== null} onClick={generateForecast}>{working === "forecast" ? "Đang tạo..." : `Tạo forecast ${horizon} ngày`}</button>
+                {canTrainQuantile && <button className="button button--ghost" type="button" disabled={working !== null} onClick={startQuantileTraining}>{working === "quantile" ? "Đang xếp hàng..." : "Huấn luyện mô hình khoảng"}</button>}
+                {candidate?.status === "succeeded" && !candidate.is_active && canActivate && <button className="button button--ghost" type="button" disabled={working !== null} onClick={activateInterval}>{working === "activate" ? "Đang kích hoạt..." : "Kích hoạt mô hình khoảng"}</button>}
+                <button className="button button--primary" type="button" disabled={!readiness.ready || !canOperate || working !== null} onClick={generateForecast}>{working === "forecast" ? "Đang tạo..." : `Tạo dự báo ${horizon} ngày`}</button>
               </div>
-              {matchingBatch?.status === "succeeded" && <small>Cùng dữ liệu, origin và artifact active sẽ dùng lại batch #{matchingBatch.id}. Xóa batch này để chạy lại; muốn đổi mô hình, hãy kích hoạt artifact mới trong Model Lab.</small>}
+              {matchingBatch?.status === "succeeded" && <small>Cùng dữ liệu và mô hình sẽ dùng lại lần dự báo #{matchingBatch.id}. Xóa lần này nếu muốn chạy lại; đổi mô hình tại trang Mô hình.</small>}
             </article>
           </section>
 
           {!readiness.ready && (
             <section className="forecast-blockers" aria-label="Điều kiện chưa đạt">
-              <strong>Forecast chưa thể công bố</strong>
+              <strong>Chưa thể tạo dự báo</strong>
               <ul>{readiness.blockers.map((blocker) => <li key={blocker}>{blockerLabels[blocker] ?? blocker}</li>)}</ul>
             </section>
           )}
 
-          <section className="forecast-lineage-strip">
+          <details className="technical-details"><summary>Chi tiết kỹ thuật</summary><section className="forecast-lineage-strip">
             <div><span>Dataset fingerprint</span><code title={snapshot.fingerprint}>{snapshot.fingerprint}</code></div>
             <div><span>Point lineage</span><strong>{selectedBatch ? `Run #${selectedBatch.point_model_run_id} · Artifact #${selectedBatch.point_artifact_id}` : "—"}</strong></div>
             <div><span>Interval lineage</span><strong>{selectedBatch ? `Run #${selectedBatch.interval_model_run_id} · Artifact #${selectedBatch.interval_artifact_id}` : "—"}</strong></div>
             <div><span>Policy</span><strong>{selectedBatch?.forecast_policy_version ?? "—"}</strong></div>
-          </section>
-          {selectedBatch && !selectedUsesActiveModel && <p className="forecast-lineage-note">Batch đang xem dùng artifact cũ. Forecast mới sẽ dùng artifact active hiển thị ở trên.</p>}
+          </section></details>
+          {selectedBatch && !selectedUsesActiveModel && <p className="forecast-lineage-note">Lần dự báo đang xem dùng mô hình cũ. Dự báo mới sẽ dùng mô hình đang hoạt động ở trên.</p>}
 
           <section className="forecast-content-grid">
             <article className="analytics-panel forecast-chart-panel">
               <div className="analytics-panel__heading">
-                <div><span>Forecast output</span><h2>Doanh thu dự báo và dải P10–P90</h2></div>
-                {selectedBatch && <small className={`run-state run-state--${selectedBatch.status}`}>{selectedBatch.status}</small>}
+                <div><h2>Doanh thu thực tế và dự báo</h2></div>
+                {selectedBatch && <small className={`run-state run-state--${selectedBatch.status}`}>{statusLabels[selectedBatch.status]}</small>}
               </div>
               {selectedBatch?.status === "succeeded" && selectedBatch.points.length > 0
                 ? <ForecastChart points={selectedBatch.points} />
-                : <div className="forecast-empty"><span>⌁</span><div><strong>{selectedBatch ? `Job đang ${selectedBatch.status}` : "Chưa có forecast"}</strong><p>{selectedBatch?.error?.message ?? "Hoàn tất model gate rồi tạo forecast đầu tiên."}</p></div></div>}
+                : <div className="forecast-empty"><span>⌁</span><div><strong>{selectedBatch ? `Lần dự báo: ${statusLabels[selectedBatch.status]}` : "Chưa có dự báo"}</strong><p>{selectedBatch?.error?.message ?? "Hoàn tất mô hình rồi tạo dự báo đầu tiên."}</p></div></div>}
             </article>
 
             <article className="analytics-panel forecast-history-panel">
-              <div className="analytics-panel__heading"><div><span>History</span><h2>Các batch gần nhất</h2></div><small>{batches.length} batch</small></div>
+              <div className="analytics-panel__heading"><div><h2>Các lần dự báo</h2></div><small>{batches.length} lần</small></div>
               {selectedBatch && canActivate && terminalStatuses.has(selectedBatch.status) && <button className="forecast-delete-button" type="button" disabled={working !== null} onClick={removeSelectedForecast}>{working === "delete" ? "Đang xóa..." : `Xóa batch #${selectedBatch.id}`}</button>}
               <div className="forecast-history-list">
                 {batches.map((batch) => (
                   <button className={selectedBatch?.id === batch.id ? "is-selected" : ""} key={batch.id} type="button" onClick={() => setSelectedBatch(batch)}>
-                    <span><b>Batch #{batch.id}</b><small>Origin {formatDate(batch.origin_date)}</small></span>
-                    <span className={`run-state run-state--${batch.status}`}>{batch.status}</span>
+                    <span><b>Lần #{batch.id}</b><small>Bắt đầu {formatDate(batch.origin_date)} · {batch.horizon_days} ngày</small></span>
+                    <span className={`run-state run-state--${batch.status}`}>{statusLabels[batch.status]}</span>
                   </button>
                 ))}
-                {batches.length === 0 && <p className="forecast-history-empty">Chưa có batch cho horizon {horizon} ngày.</p>}
+                {batches.length === 0 && <p className="forecast-history-empty">Chưa có lần dự báo {horizon} ngày.</p>}
               </div>
             </article>
           </section>
@@ -383,9 +383,9 @@ function ReadinessCard({ label, artifact, empty }: {
 }) {
   return (
     <article className="forecast-model-card">
-      <div><span>{label}</span><span className={`run-state ${artifact?.is_active ? "run-state--active" : artifact ? `run-state--${artifact.status}` : ""}`}>{artifact?.is_active ? "active" : artifact?.status ?? "missing"}</span></div>
-      <strong>{artifact ? `${artifact.model_code} · Artifact #${artifact.id}` : empty}</strong>
-      <small>{artifact ? `Run #${artifact.source_run_id} · trained ${formatDate(artifact.training_as_of)}` : "Cần hoàn tất workflow trong Model Lab."}</small>
+      <div><span>{label}</span><span className={`run-state ${artifact?.is_active ? "run-state--active" : artifact ? `run-state--${artifact.status}` : ""}`}>{artifact?.is_active ? "Đang dùng" : artifact?.status === "succeeded" ? "Đã huấn luyện" : artifact?.status === "failed" ? "Thất bại" : artifact?.status === "running" ? "Đang chạy" : artifact?.status === "queued" ? "Đang chờ" : "Chưa có"}</span></div>
+      <strong>{artifact ? artifact.model_code : empty}</strong>
+      <small>{artifact ? `Lần huấn luyện #${artifact.source_run_id} · ${formatDate(artifact.training_as_of)}` : "Hoàn tất mô hình trong trang Mô hình để tiếp tục."}</small>
     </article>
   );
 }
@@ -395,7 +395,7 @@ function ForecastChart({ points }: { points: ForecastPoint[] }) {
     const width = 760;
     const height = 270;
     const padding = { left: 58, right: 18, top: 18, bottom: 34 };
-    const maximum = Math.max(...points.map((point) => point.p90), 1) * 1.08;
+    const maximum = Math.max(...points.map((point) => Math.max(point.p90, point.actual_value ?? 0)), 1) * 1.08;
     const x = (index: number) => padding.left + (index / Math.max(points.length - 1, 1)) * (width - padding.left - padding.right);
     const y = (value: number) => padding.top + (1 - value / maximum) * (height - padding.top - padding.bottom);
     const line = (key: "point_value" | "p50") => points.map((point, index) => `${x(index)},${y(point[key])}`).join(" ");
@@ -414,12 +414,18 @@ function ForecastChart({ points }: { points: ForecastPoint[] }) {
           const y = chart.y(value);
           return <g key={ratio}><line className="chart-grid-line" x1={chart.padding.left} x2={chart.width - chart.padding.right} y1={y} y2={y} /><text className="chart-axis-label" x={chart.padding.left - 8} y={y + 4} textAnchor="end">{money.format(value)}</text></g>;
         })}
+        <line className="forecast-boundary" x1={chart.padding.left} x2={chart.padding.left} y1={chart.padding.top} y2={chart.height - chart.padding.bottom} />
+        <text className="forecast-boundary-label" x={chart.padding.left + 6} y={chart.padding.top + 12}>Bắt đầu dự báo</text>
         <polygon className="forecast-band" points={chart.band} />
         <polyline className="forecast-p50" points={chart.line("p50")} />
         <polyline className="forecast-point-line" points={chart.line("point_value")} />
+        {points.slice(1).map((point, index) => point.actual_value != null && points[index].actual_value != null
+          ? <line className="forecast-actual-line" key={point.forecast_date} x1={chart.x(index)} y1={chart.y(points[index].actual_value!)} x2={chart.x(index + 1)} y2={chart.y(point.actual_value)} />
+          : null)}
+        {points.map((point, index) => point.actual_value == null ? null : <circle className="forecast-actual-dot" key={point.forecast_date} cx={chart.x(index)} cy={chart.y(point.actual_value)} r="3" />)}
         {tickIndexes.map((index) => <text className="chart-axis-label" key={index} x={chart.x(index)} y={chart.height - 8} textAnchor={index === 0 ? "start" : index === points.length - 1 ? "end" : "middle"}>{formatDate(points[index].forecast_date)}</text>)}
       </svg>
-      <div className="forecast-chart-legend"><span><i className="legend-point" />Point model</span><span><i className="legend-p50" />Quantile P50</span><span><i className="legend-band" />P10–P90</span><small>P50 có thể khác point forecast.</small></div>
+      <div className="forecast-chart-legend">{points.some((point) => point.actual_value != null) && <span><i className="legend-actual" />Thực tế đã chốt</span>}<span><i className="legend-point" />Dự báo</span><span><i className="legend-p50" />Trung vị P50</span><span><i className="legend-band" />Khoảng P10–P90</span><button className="metric-help" type="button" title="P50 là trung vị của mô hình dự báo khoảng, nên có thể khác dự báo một con số." aria-label="Giải thích P50">?</button></div>
     </div>
   );
 }
@@ -431,9 +437,9 @@ function ForecastTable({ points, explaining, onExplain }: {
 }) {
   return (
     <section className="analytics-panel">
-      <div className="analytics-panel__heading"><div><span>Daily values</span><h2>Chi tiết forecast</h2></div><small>{points.length} ngày</small></div>
+      <div className="analytics-panel__heading"><div><h2>Chi tiết dự báo theo ngày</h2></div><small>{points.length} ngày</small></div>
       <div className="analytics-table-wrap">
-        <table className="analytics-table forecast-table"><thead><tr><th>Ngày</th><th>Actual</th><th>Point</th><th>P10</th><th>P50</th><th>P90</th><th>Độ rộng</th><th /></tr></thead><tbody>{points.map((point) => <tr key={point.forecast_date}><td>{formatDate(point.forecast_date)}</td><td>{point.actual_value == null ? "Chưa mature" : <span title={point.actual_snapshot_id ? `Snapshot #${point.actual_snapshot_id}` : undefined}>{money.format(point.actual_value)}</span>}</td><td>{money.format(point.point_value)}</td><td>{money.format(point.p10)}</td><td>{money.format(point.p50)}</td><td>{money.format(point.p90)}</td><td>{money.format(point.p90 - point.p10)}</td><td><button className="forecast-explain-button" type="button" disabled={explaining !== null} onClick={() => onExplain(point.forecast_date)}>{explaining === point.forecast_date ? "Đang tải" : "Giải thích"}</button></td></tr>)}</tbody></table>
+        <table className="analytics-table forecast-table"><thead><tr><th>Ngày</th><th>Thực tế</th><th>Dự báo</th><th>P10</th><th>P50</th><th>P90</th><th>Độ rộng</th><th /></tr></thead><tbody>{points.map((point) => <tr key={point.forecast_date}><td>{formatDate(point.forecast_date)}</td><td>{point.actual_value == null ? "Chưa chốt" : <span title={point.actual_snapshot_id ? `Snapshot #${point.actual_snapshot_id}` : undefined}>{money.format(point.actual_value)}</span>}</td><td>{money.format(point.point_value)}</td><td>{money.format(point.p10)}</td><td>{money.format(point.p50)}</td><td>{money.format(point.p90)}</td><td>{money.format(point.p90 - point.p10)}</td><td><button className="forecast-explain-button" type="button" disabled={explaining !== null} onClick={() => onExplain(point.forecast_date)}>{explaining === point.forecast_date ? "Đang tải" : "Giải thích"}</button></td></tr>)}</tbody></table>
       </div>
     </section>
   );
@@ -442,7 +448,7 @@ function ForecastTable({ points, explaining, onExplain }: {
 function ExplanationPanel({ explanation }: { explanation: ForecastExplanation }) {
   const decomposition = explanation.decomposition;
   if (!explanation.supported || !decomposition) {
-    return <section className="analytics-panel forecast-explanation"><div className="analytics-panel__heading"><div><span>Explanation</span><h2>Model chưa hỗ trợ giải thích cục bộ</h2></div></div><p>{explanation.message}</p></section>;
+    return <section className="analytics-panel forecast-explanation"><div className="analytics-panel__heading"><div><h2>Mô hình chưa hỗ trợ giải thích theo ngày</h2></div></div><p>{explanation.message}</p></section>;
   }
   return (
     <section className="analytics-panel forecast-explanation" aria-live="polite">

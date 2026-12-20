@@ -36,6 +36,7 @@ export function ImportPage() {
   const [result, setResult] = useState<ImportCommitResult | null>(null);
   const [requestState, setRequestState] = useState<RequestState>("idle");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [loadingDatasets, setLoadingDatasets] = useState(true);
   const canManageImports = user?.role === "admin" || user?.role === "analyst";
   const selectedDataset = useMemo(
     () => datasets.find((dataset) => dataset.route_slug === selectedSlug) ?? null,
@@ -58,7 +59,8 @@ export function ImportPage() {
             ? error.message
             : "Không thể tải danh sách loại dữ liệu.",
         );
-      });
+      })
+      .finally(() => { if (active) setLoadingDatasets(false); });
     return () => {
       active = false;
     };
@@ -142,11 +144,9 @@ export function ImportPage() {
     <main className="import-page">
       <header className="page-heading">
         <div>
-          <p className="section-label">Data Import</p>
           <h1>Nhập dữ liệu Olist</h1>
           <p>Kiểm tra cấu trúc và xem trước dữ liệu trước khi ghi vào hệ thống.</p>
         </div>
-        <span className="step-badge">{datasets.length || 9} loại dữ liệu</span>
       </header>
 
       <section className="import-card">
@@ -166,20 +166,19 @@ export function ImportPage() {
           </select>
         </div>
 
+        {loadingDatasets && <div className="import-loading" aria-label="Đang tải loại dữ liệu"><span /><span /></div>}
+        {!loadingDatasets && !selectedDataset && !errorMessage && <p className="home-empty import-empty">Chưa có loại dữ liệu nào để nhập.</p>}
         {selectedDataset && (
           <>
             <div className="import-card__heading">
-              <div className="dataset-icon">CSV</div>
               <div>
                 <h2>{selectedDataset.display_name}</h2>
-                <p>File yêu cầu: {selectedDataset.expected_filename}</p>
+                <p>Tên tệp cần chọn: {selectedDataset.expected_filename}</p>
               </div>
-              <span className="dataset-status">Sẵn sàng</span>
             </div>
 
             <form className="upload-form" onSubmit={previewFile}>
               <label className="file-drop" htmlFor="dataset-csv">
-                <span className="file-drop__icon" aria-hidden="true">⇧</span>
                 <strong>{file ? file.name : "Chọn file CSV"}</strong>
                 <small>
                   {file
@@ -194,10 +193,7 @@ export function ImportPage() {
                 />
               </label>
               <div className="expected-columns">
-                <span>Các cột theo đúng thứ tự</span>
-                {selectedDataset.columns.map((column) => (
-                  <code key={column}>{column}</code>
-                ))}
+                <details><summary>Xem các cột cần có ({selectedDataset.columns.length})</summary><div>{selectedDataset.columns.map((column) => <code key={column}>{column}</code>)}</div></details>
               </div>
               <button
                 className="button button--primary button--preview"
@@ -225,7 +221,7 @@ export function ImportPage() {
             <div><span>Tổng số dòng</span><strong>{preview.total_rows}</strong></div>
             <div><span>Hợp lệ</span><strong className="text-success">{preview.valid_rows}</strong></div>
             <div><span>Bị từ chối</span><strong className={preview.rejected_rows ? "text-danger" : ""}>{preview.rejected_rows}</strong></div>
-            <div><span>Trạng thái</span><strong>{preview.can_import ? "Có thể import" : "Cần sửa file"}</strong></div>
+            <div><span>Trạng thái</span><strong>{preview.can_import ? "Có thể nhập" : "Cần sửa file"}</strong></div>
           </div>
 
           {preview.preview_rows.length > 0 && (
@@ -268,8 +264,8 @@ export function ImportPage() {
 
           <div className="confirm-row">
             <div>
-              <strong>{preview.can_import ? "Dữ liệu đã qua kiểm tra" : "Chưa thể import"}</strong>
-              <p>{preview.can_import ? "Xác nhận để ghi dữ liệu vào database." : "Sửa các lỗi trên rồi chọn lại file."}</p>
+              <strong>{preview.can_import ? "Dữ liệu đã qua kiểm tra" : "Chưa thể nhập"}</strong>
+              <p>{preview.can_import ? "Xác nhận để lưu dữ liệu vào hệ thống." : "Sửa các lỗi trên rồi chọn lại file."}</p>
             </div>
             <button
               className="button button--primary button--confirm"
@@ -282,10 +278,10 @@ export function ImportPage() {
               onClick={confirmImport}
             >
               {requestState === "importing"
-                ? "Đang import..."
+                  ? "Đang nhập..."
                 : requestState === "done"
-                  ? "Đã import"
-                  : "Xác nhận import"}
+                  ? "Đã nhập"
+                  : "Xác nhận nhập"}
             </button>
           </div>
         </section>
@@ -295,8 +291,8 @@ export function ImportPage() {
         <div className="import-success" role="status">
           <span aria-hidden="true">✓</span>
           <div>
-            <strong>Import thành công</strong>
-            <p>Đã ghi {result.imported_rows} dòng vào database.</p>
+            <strong>Nhập dữ liệu thành công</strong>
+            <p>Đã lưu {result.imported_rows} dòng vào hệ thống.</p>
           </div>
         </div>
       )}

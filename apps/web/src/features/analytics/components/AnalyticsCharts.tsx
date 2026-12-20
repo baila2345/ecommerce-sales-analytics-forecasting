@@ -20,25 +20,18 @@ export function RevenueTrendChart({ data }: { data: TrendPoint[] }) {
     return { ...point, x, y };
   });
   const line = points.map((point) => `${point.x},${point.y}`).join(" ");
-  const area = `${padding},${height - padding} ${line} ${width - padding},${height - padding}`;
 
   return (
     <div className="trend-chart-wrap">
       <svg className="trend-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Xu hướng doanh thu theo tháng">
-        <defs>
-          <linearGradient id="revenueArea" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#2367dd" stopOpacity=".24" />
-            <stop offset="100%" stopColor="#2367dd" stopOpacity="0" />
-          </linearGradient>
-        </defs>
         {[0, .25, .5, .75, 1].map((ratio) => (
           <line key={ratio} x1={padding} x2={width - padding} y1={padding + usableHeight * ratio} y2={padding + usableHeight * ratio} className="chart-grid-line" />
         ))}
-        <polygon points={area} fill="url(#revenueArea)" />
         <polyline points={line} className="chart-line" />
         {points.map((point, index) => (
           <g key={point.period}>
             <circle cx={point.x} cy={point.y} r="4" className="chart-dot" />
+            {(index === points.length - 1 || point.revenue === max) && <text x={point.x} y={Math.max(point.y - 12, 13)} textAnchor={index === points.length - 1 ? "end" : "middle"} className="chart-value-label">{compactCurrency(point.revenue)}</text>}
             {(data.length <= 8 || index % Math.ceil(data.length / 6) === 0 || index === data.length - 1) && (
               <text x={point.x} y={height - 10} textAnchor="middle" className="chart-axis-label">{displayPeriod(point.period)}</text>
             )}
@@ -46,10 +39,6 @@ export function RevenueTrendChart({ data }: { data: TrendPoint[] }) {
           </g>
         ))}
       </svg>
-      <div className="chart-summary-row">
-        <span><i className="legend-dot legend-dot--blue" /> Doanh thu</span>
-        <strong>Đỉnh: {compactCurrency(max)}</strong>
-      </div>
     </div>
   );
 }

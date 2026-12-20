@@ -33,29 +33,22 @@ export function LoginPage() {
 
   return (
     <main className="auth-page">
-      <section className="auth-story" aria-label="Giới thiệu hệ thống">
+      <section className="auth-story" aria-label="Giới thiệu Salescope">
         <div className="brand brand--light">
-          <span className="brand__mark" aria-hidden="true">S</span>
-          <span><strong>Salescope</strong><small>Analytics & Forecast</small></span>
+          <span className="brand__mark" aria-hidden="true"><i/><i/><i/></span>
+          <strong>Salescope</strong>
         </div>
         <div className="auth-story__content">
-          <p className="section-label section-label--light">Dữ liệu thành quyết định</p>
-          <h1>Hiểu doanh thu hôm nay. Chuẩn bị cho ngày mai.</h1>
-          <p>Một không gian thống nhất để kiểm tra dữ liệu bán hàng, theo dõi chỉ số và xây dựng dự báo có thể giải thích.</p>
-          <ul className="feature-list">
-            <li><span>01</span> Kiểm soát chất lượng dữ liệu trước khi phân tích</li>
-            <li><span>02</span> Theo dõi doanh thu, đơn hàng và khách hàng</li>
-            <li><span>03</span> Dự báo theo khoảng và giải thích biến động</li>
-          </ul>
+          <h1>Số liệu bán hàng, rõ ràng từng ngày.</h1>
+          <p>Theo dõi doanh thu, khách hàng và dự báo trong cùng một nơi.</p>
         </div>
-        <p className="auth-story__foot">Olist dataset · Daily revenue forecasting</p>
+        <p className="auth-story__foot">Phân tích dữ liệu Olist</p>
       </section>
 
       <section className="auth-form-section">
         <div className="auth-form-wrap">
           <div className="auth-form-heading">
-            <p className="section-label">Truy cập hệ thống</p>
-            <h2>Chào mừng bạn quay lại</h2>
+            <h2>Đăng nhập</h2>
             <p>Đăng nhập bằng tài khoản đã được quản trị viên cấp.</p>
           </div>
           <form className="login-form" onSubmit={handleSubmit} noValidate>

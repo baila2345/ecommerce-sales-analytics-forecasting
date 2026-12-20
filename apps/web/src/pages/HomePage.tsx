@@ -1,160 +1,78 @@
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { useAuth } from "../features/auth/AuthProvider";
+import { getAnalyticsDashboard } from "../features/analytics/api";
+import { currencyFormatter, numberFormatter } from "../features/analytics/formatters";
+import type { AnalyticsDashboard } from "../features/analytics/types";
+import { getRfmHistory, getRfmSnapshot } from "../features/customers/api";
+import type { RfmPage } from "../features/customers/types";
+import { listForecasts } from "../features/forecasts/api";
+import type { ForecastBatch } from "../features/forecasts/types";
+import { getLatestSnapshot } from "../features/modelLab/api";
 
-
-const roleLabels = {
-  admin: "Quản trị viên",
-  analyst: "Chuyên viên phân tích",
-  manager: "Người quản lý",
-};
-
-const datasets = [
-  "Danh mục",
-  "Khách hàng",
-  "Người bán",
-  "Sản phẩm",
-  "Đơn hàng",
-  "Chi tiết đơn",
-  "Thanh toán",
-  "Đánh giá",
-  "Địa lý",
-];
+function percentChange(current: number, previous: number): string | null {
+  if (previous === 0) return null;
+  const value = ((current - previous) / previous) * 100;
+  return `${value > 0 ? "+" : ""}${new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 1 }).format(value)}%`;
+}
 
 export function HomePage() {
-  const { user } = useAuth();
-  const canImport = user?.role === "admin" || user?.role === "analyst";
+  const [dashboard, setDashboard] = useState<AnalyticsDashboard | null>(null);
+  const [rfm, setRfm] = useState<RfmPage[]>([]);
+  const [forecast, setForecast] = useState<ForecastBatch | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
 
-  return (
-    <main className="admin-home">
-      <section className="admin-hero">
-        <div className="admin-hero__copy">
-          <span className="operational-badge">
-            <span aria-hidden="true" /> Hệ thống vận hành ổn định
-          </span>
-          <p className="section-label">Trung tâm quản trị</p>
-          <h1>Xin chào, {user?.email.split("@")[0]}</h1>
-          <p>
-            Nền tảng xác thực, phân quyền và nhập dữ liệu Olist đã sẵn sàng.
-            Bạn có thể kiểm tra dữ liệu trước khi chuyển sang xây dựng analytics.
-          </p>
-          {canImport && (
-            <div className="admin-hero__actions">
-              <Link className="button button--primary hero-action" to="/imports">
-                Nhập dữ liệu CSV <span aria-hidden="true">→</span>
-              </Link>
-              <span>Preview và validation trước khi ghi database</span>
-            </div>
-          )}
-        </div>
-        <aside className="admin-profile-card">
-          <div className="admin-profile-card__top">
-            <span className="avatar avatar--large" aria-hidden="true">
-              {user?.email.charAt(0).toUpperCase()}
-            </span>
-            <span className="status-dot" title="Đang hoạt động" />
-          </div>
-          <span className="admin-profile-card__label">Phiên làm việc</span>
-          <strong>{user?.email}</strong>
-          <small>{user ? roleLabels[user.role] : ""}</small>
-          <div className="admin-profile-card__permission">
-            <span>Quyền truy cập</span>
-            <b>{canImport ? "Quản lý dữ liệu" : "Chỉ xem báo cáo"}</b>
-          </div>
-        </aside>
+  useEffect(() => {
+    let active = true;
+    Promise.allSettled([
+      getAnalyticsDashboard({}),
+      getLatestSnapshot().then(async (snapshot) => {
+        const [history, seven, thirty] = await Promise.all([
+          getRfmHistory(snapshot.fingerprint).catch(() => []),
+          listForecasts(snapshot.fingerprint, 7).catch(() => []),
+          listForecasts(snapshot.fingerprint, 30).catch(() => []),
+        ]);
+        const reports = await Promise.all(history.slice(0, 2).map((item) => getRfmSnapshot(item.id, 1)));
+        const latest = [...seven, ...thirty].filter((item) => item.status === "succeeded")
+          .sort((a, b) => b.id - a.id)[0] ?? null;
+        return { reports, latest };
+      }),
+    ]).then(([sales, other]) => {
+      if (!active) return;
+      if (sales.status === "fulfilled") setDashboard(sales.value);
+      else setError(true);
+      if (other.status === "fulfilled") {
+        setRfm(other.value.reports);
+        setForecast(other.value.latest);
+      }
+      setLoading(false);
+    });
+    return () => { active = false; };
+  }, []);
+
+  const trend = dashboard?.revenue_trend ?? [];
+  const currentMonth = trend.at(-1);
+  const previousMonth = trend.at(-2);
+  const currentRisk = rfm[0]?.segments.find((item) => item.segment === "at_risk")?.customers;
+  const previousRisk = rfm[1]?.segments.find((item) => item.segment === "at_risk")?.customers;
+  const evaluated = forecast?.points.filter((point) => point.actual_value != null) ?? [];
+  const forecastTotal = evaluated.reduce((sum, point) => sum + point.point_value, 0);
+  const actualTotal = evaluated.reduce((sum, point) => sum + (point.actual_value ?? 0), 0);
+
+  return <main className="admin-home">
+    <header className="home-heading"><div><h1>Tổng quan</h1><p>Doanh thu, khách hàng và chất lượng dự báo từ dữ liệu hiện có.</p></div><Link to="/analytics">Xem báo cáo chi tiết →</Link></header>
+    {error && <p className="analytics-error" role="alert">Không tải được doanh thu. Hãy kiểm tra dữ liệu đã nhập và thử lại.</p>}
+    {loading ? <div className="analytics-loading" aria-label="Đang tải tổng quan"><span /><span /><span /></div> : <>
+      <section className="home-metrics" aria-label="Chỉ số chính">
+        <article><span>Doanh thu tháng gần nhất</span><strong>{currentMonth ? currencyFormatter.format(currentMonth.revenue) : "Chưa có dữ liệu"}</strong><small>{currentMonth && previousMonth ? `${percentChange(currentMonth.revenue, previousMonth.revenue) ?? "Chưa thể so sánh"} so với tháng trước` : "Cần ít nhất hai tháng để so sánh"}</small></article>
+        <article><span>Khách cần chú ý (At risk)</span><strong>{currentRisk == null ? "Chưa phân khúc" : numberFormatter.format(currentRisk)}</strong><small>{currentRisk != null && previousRisk != null ? `${percentChange(currentRisk, previousRisk) ?? "Chưa thể so sánh"} so với lần phân khúc trước` : "Cần hai lần phân khúc để so sánh"}</small></article>
+        <article><span>Dự báo so với thực tế</span><strong>{evaluated.length ? percentChange(forecastTotal, actualTotal) ?? "Chưa thể so sánh" : "Đang chờ thực tế"}</strong><small>{evaluated.length ? `${evaluated.length} ngày đã có số thực tế · dự báo ${currencyFormatter.format(forecastTotal)}` : "Chỉ tính các ngày đã chốt số liệu"}</small></article>
       </section>
-
-      <section className="admin-section">
-        <div className="section-heading-row">
-          <div>
-            <p className="section-label">Tình trạng nền tảng</p>
-            <h2>Các module cốt lõi</h2>
-          </div>
-          <span className="section-meta">Cập nhật theo phiên bản hiện tại</span>
-        </div>
-        <div className="status-card-grid">
-          <article className="status-card">
-            <div className="status-card__head">
-              <span className="status-card__icon status-card__icon--green">✓</span>
-              <span className="module-state module-state--done">Hoàn tất</span>
-            </div>
-            <span>Authentication</span>
-            <strong>JWT & RBAC</strong>
-            <p>Đăng nhập bảo mật và ba vai trò truy cập.</p>
-          </article>
-          <article className="status-card">
-            <div className="status-card__head">
-              <span className="status-card__icon status-card__icon--blue">⇧</span>
-              <span className="module-state module-state--done">Hoàn tất</span>
-            </div>
-            <span>Data Import</span>
-            <strong>9 loại dữ liệu</strong>
-            <p>Preview, validation, checksum và batch upsert.</p>
-          </article>
-          <article className="status-card">
-            <div className="status-card__head">
-              <span className="status-card__icon status-card__icon--violet">DB</span>
-              <span className="module-state module-state--done">Sẵn sàng</span>
-            </div>
-            <span>Data Foundation</span>
-            <strong>MySQL schema</strong>
-            <p>Khóa ngoại, index và audit history đầy đủ.</p>
-          </article>
-          <article className="status-card">
-            <div className="status-card__head">
-              <span className="status-card__icon status-card__icon--amber">↗</span>
-              <span className="module-state module-state--done">Hoàn tất</span>
-            </div>
-            <span>Analytics</span>
-            <strong>Dashboard KPI</strong>
-            <p>KPI, xu hướng, sản phẩm, seller và giao hàng.</p>
-          </article>
-        </div>
+      <section className="home-detail-grid">
+        <article className="analytics-panel"><div className="analytics-panel__heading"><div><h2>Doanh thu theo tháng</h2></div></div>{trend.length ? <div className="home-month-list">{trend.slice(-6).reverse().map((month) => <div key={month.period}><span>{month.period}</span><strong>{currencyFormatter.format(month.revenue)}</strong></div>)}</div> : <p className="home-empty">Chưa có doanh thu. Nhập dữ liệu đơn hàng để xem xu hướng.</p>}<Link className="home-section-link" to="/analytics">Phân tích doanh thu →</Link></article>
+        <article className="analytics-panel"><div className="analytics-panel__heading"><div><h2>Việc cần theo dõi</h2></div></div><div className="home-action-list"><div><strong>Khách hàng</strong><p>{rfm[0] ? `Lần phân khúc gần nhất: ${rfm[0].as_of_date}.` : "Chưa có phân khúc khách hàng."}</p><Link to="/customers">Xem khách hàng →</Link></div><div><strong>Dự báo</strong><p>{forecast ? `${evaluated.length}/${forecast.points.length} ngày đã có thực tế.` : "Chưa có lần dự báo thành công."}</p><Link to={forecast ? "/monitoring" : "/forecasts"}>{forecast ? "Xem giám sát →" : "Tạo dự báo →"}</Link></div></div></article>
       </section>
-
-      <section className="admin-dashboard-grid">
-        <article className="roadmap-panel">
-          <div className="section-heading-row">
-            <div>
-              <p className="section-label">Lộ trình sản phẩm</p>
-              <h2>Tiến độ triển khai</h2>
-            </div>
-            <strong className="progress-value">3/4 phase</strong>
-          </div>
-          <div className="progress-track"><span /></div>
-          <ol className="phase-list">
-            <li className="phase phase--done">
-              <span>01</span><div><strong>Nền tảng & Authentication</strong><small>Đã hoàn thành</small></div><b>✓</b>
-            </li>
-            <li className="phase phase--done">
-              <span>02</span><div><strong>Data Import Pipeline</strong><small>Đã hoàn thành</small></div><b>✓</b>
-            </li>
-            <li className="phase phase--done">
-              <span>03</span><div><strong>Analytics Dashboard</strong><small>Đã hoàn thành</small></div><b>✓</b>
-            </li>
-            <li className="phase phase--active">
-              <span>04</span><div><strong>Revenue Forecasting</strong><small>Giai đoạn tiếp theo</small></div><b>→</b>
-            </li>
-          </ol>
-        </article>
-
-        <article className="dataset-panel">
-          <div className="dataset-panel__head">
-            <div>
-              <p className="section-label">Olist data model</p>
-              <h2>Dataset được hỗ trợ</h2>
-            </div>
-            <span>9/9</span>
-          </div>
-          <p>Import theo thứ tự phụ thuộc để bảo đảm toàn vẹn khóa ngoại.</p>
-          <div className="dataset-chip-grid">
-            {datasets.map((dataset, index) => (
-              <span key={dataset}><b>{String(index + 1).padStart(2, "0")}</b>{dataset}<i>✓</i></span>
-            ))}
-          </div>
-          {canImport && <Link className="dataset-panel__link" to="/imports">Mở trung tâm nhập dữ liệu <span>→</span></Link>}
-        </article>
-      </section>
-    </main>
-  );
+    </>}
+  </main>;
 }

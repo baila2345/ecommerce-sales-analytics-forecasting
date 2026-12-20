@@ -28,6 +28,11 @@ const segmentLabels: Record<string, string> = {
   big_spenders: "Big spenders",
   regular: "Regular",
 };
+const segmentColors: Record<string, string> = {
+  champions: "#7939d5", at_risk: "#e96b25", hibernating: "#cd4c87",
+  promising: "#069caf", loyal: "#3d78db", new: "#14986f",
+  big_spenders: "#9a5fb5", regular: "#7b827b",
+};
 
 function errorMessage(error: unknown): string {
   return error instanceof ApiError
@@ -52,6 +57,7 @@ export function CustomerAnalyticsPage() {
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
 
   const loadHistory = async (fingerprint: string) => {
     const items = await getRfmHistory(fingerprint);
@@ -125,25 +131,28 @@ export function CustomerAnalyticsPage() {
   };
 
   const totalPages = report ? Math.max(1, Math.ceil(report.total / report.page_size)) : 1;
+  const segments = [...(report?.segments ?? [])].sort((a, b) => b.monetary - a.monetary);
+  const totalCustomers = segments.reduce((sum, item) => sum + item.customers, 0);
+  const totalRevenue = segments.reduce((sum, item) => sum + item.monetary, 0);
+  const filteredItems = report?.items.filter((item) => item.customer_unique_id.toLowerCase().includes(search.toLowerCase()) || (segmentLabels[item.segment] ?? item.segment).toLowerCase().includes(search.toLowerCase())) ?? [];
 
   return (
     <main className="customer-page">
       <header className="forecast-heading">
         <div>
-          <p className="section-label">Customer analytics</p>
-          <h1>RFM & vòng đời khách hàng</h1>
-          <p>Scoring tái lập theo customer unique ID, dữ liệu delivered và cutoff đã trưởng thành.</p>
+          <h1>Khách hàng</h1>
+          <p>Phân nhóm theo lần mua gần nhất, tần suất và giá trị chi tiêu (RFM).</p>
         </div>
         <div className="customer-controls">
-          <label><span>As-of date</span><input type="date" value={asOfDate} max={dataset?.mature_until} onChange={(event) => setAsOfDate(event.target.value)} /></label>
+          <label><span>Tính đến ngày</span><input type="date" value={asOfDate} max={dataset?.mature_until} onChange={(event) => setAsOfDate(event.target.value)} /></label>
           <label><span>Cửa sổ</span><select value={windowDays} onChange={(event) => setWindowDays(Number(event.target.value))}><option value={90}>90 ngày</option><option value={180}>180 ngày</option><option value={365}>365 ngày</option><option value={730}>730 ngày</option></select></label>
-          {canBuild ? <button className="button button--primary" type="button" disabled={!dataset || !asOfDate || working} onClick={build}>{working ? "Đang tính..." : "Tạo RFM snapshot"}</button> : null}
+          {canBuild ? <button className="button button--primary" type="button" disabled={!dataset || !asOfDate || working} onClick={build}>{working ? "Đang tính..." : "Cập nhật phân khúc"}</button> : null}
         </div>
       </header>
 
       {error ? <div className="analytics-error" role="alert"><span>!</span><div><strong>Không thể tải RFM</strong><p>{error}</p></div></div> : null}
       {loading && !report ? <div className="forecast-loading"><span /><span /><span /></div> : null}
-      {!loading && !report ? <div className="forecast-empty"><span>◎</span><div><strong>Chưa có RFM snapshot</strong><p>Chọn cutoff và tạo snapshot đầu tiên để phân tích khách hàng.</p></div></div> : null}
+      {!loading && !report ? <div className="forecast-empty"><span>◎</span><div><strong>Chưa có phân khúc khách hàng</strong><p>Chọn ngày và cập nhật phân khúc để bắt đầu phân tích khách hàng.</p></div></div> : null}
 
       {report ? (
         <>
@@ -156,21 +165,21 @@ export function CustomerAnalyticsPage() {
 
           <section className="customer-grid">
             <article className="analytics-panel">
-              <div className="analytics-panel__heading"><div><span>Segment distribution</span><h2>Phân khúc khách hàng</h2></div><small>{report.total} khách</small></div>
-              <div className="customer-segments">
-                {report.segments.map((segment) => <div key={segment.segment}><span><b>{segmentLabels[segment.segment] ?? segment.segment}</b><small>{number.format(segment.customers)} khách</small></span><strong>{money.format(segment.monetary)}</strong></div>)}
-              </div>
+              <div className="analytics-panel__heading"><div><h2>Phân khúc khách hàng</h2></div><small>{number.format(report.total)} khách</small></div>
+              <p className="segment-caption">Theo số khách</p><div className="segment-stack" role="img" aria-label="Tỷ trọng khách hàng theo phân khúc">{segments.map((segment) => <span key={segment.segment} style={{ width: `${totalCustomers ? segment.customers / totalCustomers * 100 : 0}%`, background: segmentColors[segment.segment] ?? "#7b827b" }} title={`${segmentLabels[segment.segment] ?? segment.segment}: ${number.format(segment.customers)} khách`} />)}</div>
+              <p className="segment-caption">Theo doanh thu</p><div className="segment-stack" role="img" aria-label="Tỷ trọng doanh thu theo phân khúc">{segments.map((segment) => <span key={segment.segment} style={{ width: `${totalRevenue ? segment.monetary / totalRevenue * 100 : 0}%`, background: segmentColors[segment.segment] ?? "#7b827b" }} title={`${segmentLabels[segment.segment] ?? segment.segment}: ${money.format(segment.monetary)}`} />)}</div>
+              <div className="segment-table"><div className="segment-table__head"><span>Phân khúc</span><span>Khách</span><span>Doanh thu</span></div>{segments.map((segment) => <div key={segment.segment}><span><i style={{ background: segmentColors[segment.segment] ?? "#7b827b" }} />{segmentLabels[segment.segment] ?? segment.segment}</span><span>{number.format(segment.customers)}</span><strong>{money.format(segment.monetary)}</strong></div>)}</div>
             </article>
             <article className="analytics-panel">
-              <div className="analytics-panel__heading"><div><span>Snapshot history</span><h2>Lịch sử RFM</h2></div><small>{history.length} bản</small></div>
+              <div className="analytics-panel__heading"><div><h2>Lịch sử phân tích</h2></div><small>{history.length} lần</small></div>
               <div className="forecast-history-list customer-history">
-                {history.map((item) => <button className={item.id === report.id ? "is-selected" : ""} type="button" key={item.id} onClick={() => selectSnapshot(item.id)}><span><b>Snapshot #{item.id}</b><small>{item.as_of_date} · {item.window_days} ngày</small></span><small>{item.customer_count} khách</small></button>)}
+                {history.map((item) => <button className={item.id === report.id ? "is-selected" : ""} type="button" key={item.id} onClick={() => selectSnapshot(item.id)}><span><b>Lần phân tích #{item.id}</b><small>{item.as_of_date} · {item.window_days} ngày</small></span><small>{number.format(item.customer_count)} khách</small></button>)}
               </div>
             </article>
           </section>
 
-          <section className="analytics-panel customer-cutoffs">
-            <div className="analytics-panel__heading"><div><span>Scoring quality</span><h2>Cutoff quantile và xử lý tie</h2></div><small>{report.scoring_method}</small></div>
+          <details className="technical-details"><summary>Chi tiết kỹ thuật về cách tính RFM</summary><section className="customer-cutoffs">
+            <div className="analytics-panel__heading"><div><h2>Ngưỡng điểm và giá trị trùng</h2></div></div>
             <p>Q20/Q40/Q60/Q80 được học riêng trên snapshot. Giá trị trùng được xếp hạng ổn định bằng customer unique ID; không dùng thông tin định danh cá nhân.</p>
             <div className="customer-cutoff-grid">
               {(["recency", "frequency", "monetary"] as const).map((metric) => {
@@ -178,20 +187,15 @@ export function CustomerAnalyticsPage() {
                 return <div key={metric}><span>{metric}</span><strong>{cutoff.quantile_values.map((value) => number.format(value)).join(" · ")}</strong><small>{cutoff.direction === "lower_is_better" ? "Thấp hơn tốt hơn" : "Cao hơn tốt hơn"}</small></div>;
               })}
             </div>
-          </section>
+          <div className="technical-meta"><span>Dữ liệu: {report.dataset_fingerprint}</span><span>Scoring: {report.scoring_version}</span><span>Segment: {report.segment_rules_version}</span></div></section></details>
 
           <section className="analytics-panel">
-            <div className="analytics-panel__heading"><div><span>Customer-level RFM</span><h2>Chi tiết điểm và segment</h2></div><small>Trang {page}/{totalPages}</small></div>
-            <div className="table-wrap"><table className="analytics-table customer-table"><thead><tr><th>Customer unique ID</th><th>Lifecycle</th><th>Recency</th><th>Frequency</th><th>Monetary</th><th>R / F / M</th><th>Segment</th></tr></thead><tbody>{report.items.map((item) => <tr key={item.customer_unique_id}><td><code>{item.customer_unique_id}</code></td><td><span className={`customer-lifecycle customer-lifecycle--${item.lifecycle}`}>{item.lifecycle === "new" ? "Mới" : "Quay lại"}</span></td><td>{item.recency_days} ngày</td><td>{number.format(item.frequency)}</td><td>{money.format(item.monetary)}</td><td><b>{item.r_score} / {item.f_score} / {item.m_score}</b></td><td>{segmentLabels[item.segment] ?? item.segment}</td></tr>)}</tbody></table></div>
+            <div className="analytics-panel__heading"><div><h2>Chi tiết khách hàng</h2></div><small>Trang {page}/{totalPages}</small></div>
+            <input className="table-search" type="search" aria-label="Tìm khách hàng trong trang" placeholder="Tìm mã khách hoặc phân khúc (/)" value={search} onChange={(event) => setSearch(event.target.value)} />
+            <div className="table-wrap"><table className="analytics-table customer-table"><thead><tr><th>Mã khách hàng</th><th>Vòng đời</th><th>Lần mua gần nhất</th><th>Số lần mua</th><th>Chi tiêu</th><th>R / F / M</th><th>Phân khúc</th></tr></thead><tbody>{filteredItems.map((item) => <tr key={item.customer_unique_id}><td><code>{item.customer_unique_id}</code></td><td><span className={`customer-lifecycle customer-lifecycle--${item.lifecycle}`}>{item.lifecycle === "new" ? "Mới" : "Quay lại"}</span></td><td>{item.recency_days} ngày</td><td>{number.format(item.frequency)}</td><td>{money.format(item.monetary)}</td><td><b>{item.r_score} / {item.f_score} / {item.m_score}</b></td><td><span className="segment-name"><i style={{ background: segmentColors[item.segment] ?? "#7b827b" }} />{segmentLabels[item.segment] ?? item.segment}</span></td></tr>)}</tbody></table>{filteredItems.length === 0 && <p className="home-empty">Không có khách hàng khớp với từ khóa trong trang này.</p>}</div>
             <div className="customer-pagination"><button className="button button--ghost" type="button" disabled={page <= 1 || loading} onClick={() => selectSnapshot(report.id, page - 1)}>Trang trước</button><span>{report.total} khách · {report.page_size} dòng/trang</span><button className="button button--ghost" type="button" disabled={page >= totalPages || loading} onClick={() => selectSnapshot(report.id, page + 1)}>Trang sau</button></div>
           </section>
 
-          <section className="forecast-lineage-strip">
-            <div><span>Dataset fingerprint</span><code>{report.dataset_fingerprint}</code></div>
-            <div><span>Scoring</span><strong>{report.scoring_version}</strong></div>
-            <div><span>Tie policy</span><strong>Stable rank</strong></div>
-            <div><span>Segment rules</span><strong>{report.segment_rules_version}</strong></div>
-          </section>
         </>
       ) : null}
     </main>

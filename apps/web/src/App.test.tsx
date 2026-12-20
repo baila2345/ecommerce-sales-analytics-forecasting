@@ -30,7 +30,7 @@ describe("authentication flow", () => {
   it("redirects anonymous users to login", async () => {
     render(<App />);
 
-    expect(await screen.findByRole("heading", { name: "Chào mừng bạn quay lại" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Đăng nhập" })).toBeInTheDocument();
   });
 
   it("logs in, loads the profile, and stores only the token", async () => {
@@ -45,10 +45,9 @@ describe("authentication flow", () => {
     await user.type(screen.getByLabelText("Mật khẩu"), "valid-test-password");
     await user.click(screen.getByRole("button", { name: "Đăng nhập" }));
 
-    expect(await screen.findByRole("heading", { name: "Xin chào, admin" })).toBeInTheDocument();
-    expect(screen.getByText("Data Import")).toBeInTheDocument();
-    expect(screen.getByText("9 loại dữ liệu")).toBeInTheDocument();
-    expect(screen.getByText("Analytics Dashboard")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Tổng quan" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Nhập dữ liệu" })).toBeInTheDocument();
+    expect(await screen.findByText("Doanh thu tháng gần nhất")).toBeInTheDocument();
     expect(sessionStorage.getItem("sales_analytics_access_token")).toBe("test-token");
     expect(JSON.stringify(sessionStorage)).not.toContain("valid-test-password");
   });
@@ -75,11 +74,11 @@ describe("authentication flow", () => {
     const user = userEvent.setup();
 
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "Xin chào, admin" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Tổng quan" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Đăng xuất" }));
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Chào mừng bạn quay lại" })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Đăng nhập" })).toBeInTheDocument();
     });
     expect(sessionStorage.getItem("sales_analytics_access_token")).toBeNull();
   });
@@ -144,13 +143,13 @@ describe("product category import flow", () => {
     await user.click(screen.getByRole("button", { name: "Kiểm tra & xem trước" }));
 
     expect(await screen.findByText("health_beauty")).toBeInTheDocument();
-    expect(screen.getByText("Có thể import")).toBeInTheDocument();
-    expect(screen.queryByText("Import thành công")).not.toBeInTheDocument();
+    expect(screen.getByText("Có thể nhập")).toBeInTheDocument();
+    expect(screen.queryByText("Nhập dữ liệu thành công")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Xác nhận import" }));
+    await user.click(screen.getByRole("button", { name: "Xác nhận nhập" }));
 
-    expect(await screen.findByText("Import thành công")).toBeInTheDocument();
-    expect(screen.getByText(/Đã ghi 2 dòng/)).toBeInTheDocument();
+    expect(await screen.findByText("Nhập dữ liệu thành công")).toBeInTheDocument();
+    expect(screen.getByText(/Đã lưu 2 dòng/)).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(4);
     const previewOptions = fetchMock.mock.calls[2][1] as RequestInit;
     expect(previewOptions.body).toBeInstanceOf(FormData);
@@ -199,10 +198,12 @@ describe("analytics dashboard", () => {
 
     render(<StrictMode><App /></StrictMode>);
 
-    expect(await screen.findByRole("heading", { name: "Analytics Dashboard" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Phân tích doanh thu" })).toBeInTheDocument();
     expect((await screen.findAllByText("health_beauty")).length).toBeGreaterThan(0);
     expect(screen.getAllByText("5 ngày").length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: /Export CSV/ })).toBeInTheDocument();
+    await userEvent.setup().keyboard("/");
+    expect(screen.getByRole("searchbox", { name: "Tìm sản phẩm" })).toHaveFocus();
     expect(fetchMock).toHaveBeenCalledTimes(4);
     expect(fetchMock.mock.calls.filter(
       ([url]) => String(url).includes("/analytics/dashboard"),
@@ -319,7 +320,7 @@ describe("M0 Model Lab", () => {
 
     render(<App />);
 
-    expect(await screen.findByRole("heading", { name: "Model Lab" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Mô hình" })).toBeInTheDocument();
     expect(await screen.findByText("Kết quả M0 · Run #1")).toBeInTheDocument();
     expect(screen.getAllByText("34,75%").length).toBeGreaterThan(0);
     expect(screen.getByText("Holdout đang được khóa")).toBeInTheDocument();
@@ -397,7 +398,7 @@ describe("M0 Model Lab", () => {
       ([url]) => String(url).includes("/models/runs/latest"),
     ).length;
 
-    await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "M2");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Mô hình" }), "M2");
     const learningRate = screen.getByRole("spinbutton", { name: "Learning rate" });
     await user.clear(learningRate);
     await user.type(learningRate, "0.1");
@@ -466,7 +467,7 @@ describe("M0 Model Lab", () => {
 
     render(<App />);
 
-    await user.selectOptions(await screen.findByRole("combobox", { name: "Model" }), "M4");
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Mô hình" }), "M4");
     expect(await screen.findByText("Kết quả M4 · Run #19")).toBeInTheDocument();
     expect(screen.getByText(/α = 0 cho M2\.1 và 1 cho M3/)).toBeInTheDocument();
     expect(screen.getByText(/Composition M4/)).toBeInTheDocument();
@@ -638,7 +639,7 @@ describe("M0 Model Lab", () => {
     await user.click(await screen.findByRole("button", { name: "Train final M3" }));
     expect(await screen.findByText("Artifact #21 đang được tạo")).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: "Kích hoạt artifact" }, { timeout: 2500 }));
-    expect(await screen.findByText("Active M3 · Artifact #21")).toBeInTheDocument();
+    expect(await screen.findByText("Đang dùng M3 · Artifact #21")).toBeInTheDocument();
     expect(screen.getByText("Artifact đang phục vụ dự báo")).toBeInTheDocument();
     const trainPost = fetchMock.mock.calls.find(([url, options]) => String(url).endsWith("/models/trains") && options?.method === "POST");
     expect(JSON.parse(String(trainPost?.[1]?.body))).toEqual({ selection_id: 7 });
@@ -668,7 +669,7 @@ describe("M0 Model Lab", () => {
   });
 });
 
-describe("Forecast Center", () => {
+describe("Dự báo doanh thu", () => {
   it("creates, polls, and renders a forecast with point and interval lineage", async () => {
     window.history.replaceState({}, "", "/forecasts");
     sessionStorage.setItem("sales_analytics_access_token", "existing-token");
@@ -788,12 +789,12 @@ describe("Forecast Center", () => {
 
     render(<App />);
 
-    expect(await screen.findByRole("heading", { name: "Forecast Center" })).toBeInTheDocument();
-    expect(await screen.findByText("Sẵn sàng tạo forecast")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Tạo forecast 30 ngày" }));
+    expect(await screen.findByRole("heading", { name: "Dự báo doanh thu" })).toBeInTheDocument();
+    expect(await screen.findByText("Sẵn sàng tạo dự báo")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Tạo dự báo 30 ngày" }));
 
-    expect(await screen.findByRole("heading", { name: "Chi tiết forecast" }, { timeout: 3000 })).toBeInTheDocument();
-    expect(screen.getAllByText("Chưa mature")).toHaveLength(3);
+    expect(await screen.findByRole("heading", { name: "Chi tiết dự báo theo ngày" }, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.getAllByText("Chưa chốt")).toHaveLength(3);
     expect(screen.getByText("Run #31 · Artifact #21")).toBeInTheDocument();
     await user.click(screen.getAllByRole("button", { name: "Giải thích" })[0]);
     expect(await screen.findByRole("heading", { name: "Điều gì đóng góp vào dự đoán?" })).toBeInTheDocument();
@@ -812,12 +813,12 @@ describe("Forecast Center", () => {
       expect.stringContaining("/api/v1/forecasts/41"),
       expect.objectContaining({ method: "DELETE" }),
     ));
-    expect(await screen.findByText("Chưa có forecast")).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Chi tiết forecast" })).not.toBeInTheDocument();
+    expect(await screen.findByText("Chưa có dự báo")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Chi tiết dự báo theo ngày" })).not.toBeInTheDocument();
   });
 });
 
-describe("Monitoring", () => {
+describe("Giám sát", () => {
   it("shows mature-only metrics and rule-based alerts", async () => {
     window.history.replaceState({}, "", "/monitoring");
     sessionStorage.setItem("sales_analytics_access_token", "existing-token");
@@ -858,9 +859,9 @@ describe("Monitoring", () => {
 
     render(<App />);
 
-    expect(await screen.findByRole("heading", { name: "Monitoring" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Giám sát" })).toBeInTheDocument();
     expect(await screen.findByText("42%")).toBeInTheDocument();
-    expect(screen.getByText("HIGH_WAPE")).toBeInTheDocument();
+    expect(screen.getByText("WAPE vượt ngưỡng cảnh báo đã cấu hình.")).toBeInTheDocument();
     expect(screen.getByText("Cần theo dõi")).toBeInTheDocument();
   });
 });
@@ -934,12 +935,13 @@ describe("Customer Analytics", () => {
 
     render(<App />);
 
-    expect(await screen.findByRole("heading", { name: "RFM & vòng đời khách hàng" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Tạo RFM snapshot" }));
+    expect(await screen.findByRole("heading", { name: "Khách hàng" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cập nhật phân khúc" }));
     expect(await screen.findAllByText("Champions")).toHaveLength(2);
     expect(screen.getByText("anonymous-customer")).toBeInTheDocument();
     expect(screen.getByText(/Không xác định/)).toBeInTheDocument();
-    expect(screen.getByText("rfm-stable-rank-v2")).toBeInTheDocument();
+    await user.click(screen.getByText("Chi tiết kỹ thuật về cách tính RFM"));
+    expect(screen.getByText(/Scoring: rfm-stable-rank-v2/)).toBeInTheDocument();
     const createCall = fetchMock.mock.calls.find(
       ([url, options]) => String(url).includes("/customers/rfm/snapshots") && options?.method === "POST",
     );
@@ -948,5 +950,29 @@ describe("Customer Analytics", () => {
       as_of_date: "2018-08-29",
       window_days: 365,
     });
+  });
+});
+
+describe("data-first overview", () => {
+  it("shows real month comparison and an explicit empty forecast state", async () => {
+    window.history.replaceState({}, "", "/");
+    sessionStorage.setItem("sales_analytics_access_token", "existing-token");
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(userProfile));
+      if (url.includes("/analytics/dashboard")) return Promise.resolve(jsonResponse({
+        revenue_trend: [
+          { period: "2018-07", revenue: 1000, orders: 10 },
+          { period: "2018-08", revenue: 1200, orders: 12 },
+        ],
+      }));
+      if (url.includes("/datasets/snapshots/latest")) return Promise.resolve(jsonResponse({ fingerprint: "a".repeat(64) }));
+      if (url.includes("/customers/rfm/history") || url.includes("/api/v1/forecasts?")) return Promise.resolve(jsonResponse([]));
+      return Promise.resolve(jsonResponse({}, 404));
+    }));
+    render(<App />);
+    expect(await screen.findByText("+20% so với tháng trước")).toBeInTheDocument();
+    expect(screen.getByText("Đang chờ thực tế")).toBeInTheDocument();
+    expect(screen.getByText("Chưa có phân khúc khách hàng.")).toBeInTheDocument();
   });
 });
