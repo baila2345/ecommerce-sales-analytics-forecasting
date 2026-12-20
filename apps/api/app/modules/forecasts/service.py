@@ -9,6 +9,7 @@ from app.core.config import get_settings
 from app.core.errors import AppError
 from app.db.base import utc_now
 from app.db.models import (
+    AuditEvent,
     ForecastBatch,
     ForecastBatchStatus,
     ForecastPoint,
@@ -197,6 +198,22 @@ class ForecastService:
             raise AppError(status_code=404, code="FORECAST_BATCH_NOT_FOUND", message="Forecast batch was not found")
         self.reconciliation.reconcile([batch])
         return self._response(batch)
+
+    def delete(self, batch_id: int, user: User) -> dict[str, int]:
+        self._expire_stale()
+        batch = self._get(batch_id, for_update=True)
+        if batch is None:
+            raise AppError(status_code=404, code="FORECAST_BATCH_NOT_FOUND", message="Forecast batch was not found")
+        if batch.status not in (ForecastBatchStatus.SUCCEEDED.value, ForecastBatchStatus.FAILED.value):
+            raise AppError(status_code=409, code="FORECAST_BATCH_IN_PROGRESS", message="Wait until the forecast job finishes before deleting it")
+        self.session.add(AuditEvent(
+            actor_id=user.id, action="forecast.delete", entity_type="forecast_batch",
+            entity_id=str(batch.id),
+            payload_json={"batch_key": batch.batch_key, "status": batch.status},
+        ))
+        self.session.delete(batch)
+        self.session.commit()
+        return {"id": batch_id}
 
     def readiness(
         self, *, dataset_fingerprint: str, target: str, horizon_days: int

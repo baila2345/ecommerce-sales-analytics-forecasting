@@ -449,6 +449,9 @@ a { color: inherit; }
 .forecast-history-list b { font-size: .72rem; }
 .forecast-history-list small { color: #8a95a5; font-size: .64rem; }
 .forecast-history-empty { color: #8a95a5; font-size: .72rem; text-align: center; }
+.forecast-delete-button { margin: 0 0 10px; border: 1px solid #dca5a5; border-radius: 8px; padding: 8px 11px; color: #a53c3c; background: #fff; cursor: pointer; font-size: .72rem; font-weight: 700; }
+.forecast-delete-button:disabled { cursor: default; opacity: .55; }
+.forecast-lineage-note { margin: 8px 0 16px; color: #a36a22; font-size: .75rem; }
 .forecast-table th:not(:first-child), .forecast-table td:not(:first-child) { text-align: right; }
 .forecast-explain-button { border: 1px solid #cbd9ed; border-radius: 7px; padding: 6px 9px; color: var(--blue); background: #f5f8fd; font-size: .75rem; font-weight: 750; cursor: pointer; }
 .forecast-explain-button:disabled { opacity: .55; cursor: wait; }

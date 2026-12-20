@@ -778,6 +778,7 @@ describe("Forecast Center", () => {
           aov: { predicted_value: 50, baseline_value: 50, base_value: 48, raw_prediction: 50, contribution_scale: "normalized_aov_score", shap_additivity_error: 0, top_contributions: [{ feature_name: "aov_growth_7", feature_value: 0.1, contribution: 2 }] },
         },
       }));
+      if (url.endsWith("/forecasts/41") && init?.method === "DELETE") return Promise.resolve(jsonResponse({ id: 41 }));
       if (url.endsWith("/forecasts/41")) return Promise.resolve(jsonResponse(succeeded));
       if (url.includes("/api/v1/forecasts?")) return Promise.resolve(jsonResponse([]));
       return Promise.resolve(jsonResponse({}, 404));
@@ -805,6 +806,14 @@ describe("Forecast Center", () => {
       horizon_days: 30,
       origin_date: "2018-09-28",
     });
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    await user.click(screen.getByRole("button", { name: "Xóa batch #41" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/v1/forecasts/41"),
+      expect.objectContaining({ method: "DELETE" }),
+    ));
+    expect(await screen.findByText("Chưa có forecast")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Chi tiết forecast" })).not.toBeInTheDocument();
   });
 });
 

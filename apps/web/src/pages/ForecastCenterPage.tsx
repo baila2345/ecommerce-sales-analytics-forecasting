@@ -5,6 +5,7 @@ import { useAuth } from "../features/auth/AuthProvider";
 import {
   activateQuantile,
   createForecast,
+  deleteForecast,
   getForecast,
   getForecastExplanation,
   getForecastReadiness,
@@ -242,6 +243,25 @@ export function ForecastCenterPage() {
     }
   }
 
+  async function removeSelectedForecast() {
+    if (!selectedBatch || !canActivate || !terminalStatuses.has(selectedBatch.status)) return;
+    const batchId = selectedBatch.id;
+    if (!window.confirm(`Xóa batch #${batchId} và toàn bộ kết quả dự báo của batch này?`)) return;
+    setWorking("delete");
+    setError(null);
+    try {
+      await deleteForecast(batchId);
+      const remaining = batches.filter((batch) => batch.id !== batchId);
+      setBatches(remaining);
+      setSelectedBatch(remaining[0] ?? null);
+      setExplanation(null);
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setWorking(null);
+    }
+  }
+
   const candidate = readiness?.interval_candidate;
   const canTrainQuantile = Boolean(
     canOperate
@@ -249,6 +269,13 @@ export function ForecastCenterPage() {
       && !readiness.interval_artifact
       && (!candidate || candidate.status === "failed"),
   );
+  const matchingBatch = batches.find((batch) =>
+    batch.origin_date === readiness?.origin_date
+    && batch.point_artifact_id === readiness?.point_artifact?.id
+    && batch.interval_artifact_id === readiness?.interval_artifact?.id,
+  );
+  const selectedUsesActiveModel = selectedBatch?.point_artifact_id === readiness?.point_artifact?.id
+    && selectedBatch?.interval_artifact_id === readiness?.interval_artifact?.id;
 
   return (
     <main className="forecast-page">
@@ -288,6 +315,7 @@ export function ForecastCenterPage() {
                 {candidate?.status === "succeeded" && !candidate.is_active && canActivate && <button className="button button--ghost" type="button" disabled={working !== null} onClick={activateInterval}>{working === "activate" ? "Đang activate..." : "Activate interval"}</button>}
                 <button className="button button--primary" type="button" disabled={!readiness.ready || !canOperate || working !== null} onClick={generateForecast}>{working === "forecast" ? "Đang tạo..." : `Tạo forecast ${horizon} ngày`}</button>
               </div>
+              {matchingBatch?.status === "succeeded" && <small>Cùng dữ liệu, origin và artifact active sẽ dùng lại batch #{matchingBatch.id}. Xóa batch này để chạy lại; muốn đổi mô hình, hãy kích hoạt artifact mới trong Model Lab.</small>}
             </article>
           </section>
 
@@ -304,6 +332,7 @@ export function ForecastCenterPage() {
             <div><span>Interval lineage</span><strong>{selectedBatch ? `Run #${selectedBatch.interval_model_run_id} · Artifact #${selectedBatch.interval_artifact_id}` : "—"}</strong></div>
             <div><span>Policy</span><strong>{selectedBatch?.forecast_policy_version ?? "—"}</strong></div>
           </section>
+          {selectedBatch && !selectedUsesActiveModel && <p className="forecast-lineage-note">Batch đang xem dùng artifact cũ. Forecast mới sẽ dùng artifact active hiển thị ở trên.</p>}
 
           <section className="forecast-content-grid">
             <article className="analytics-panel forecast-chart-panel">
@@ -318,6 +347,7 @@ export function ForecastCenterPage() {
 
             <article className="analytics-panel forecast-history-panel">
               <div className="analytics-panel__heading"><div><span>History</span><h2>Các batch gần nhất</h2></div><small>{batches.length} batch</small></div>
+              {selectedBatch && canActivate && terminalStatuses.has(selectedBatch.status) && <button className="forecast-delete-button" type="button" disabled={working !== null} onClick={removeSelectedForecast}>{working === "delete" ? "Đang xóa..." : `Xóa batch #${selectedBatch.id}`}</button>}
               <div className="forecast-history-list">
                 {batches.map((batch) => (
                   <button className={selectedBatch?.id === batch.id ? "is-selected" : ""} key={batch.id} type="button" onClick={() => setSelectedBatch(batch)}>

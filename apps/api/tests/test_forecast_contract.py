@@ -4,17 +4,21 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.base import utc_now
 from app.core.security import create_access_token
 from app.db.models import (
+    AuditEvent,
     ForecastBatch,
     ForecastBatchStatus,
     ForecastPoint,
     ModelArtifact,
     ModelArtifactStatus,
+    User,
+    UserRole,
 )
 from app.modules.backtests.schemas import ModelSelectionRequest
 from app.modules.backtests.selection_service import ModelSelectionService
@@ -256,3 +260,78 @@ def test_forecast_points_reject_crossed_quantiles(db_session: Session) -> None:
             p50=100,
             p90=130,
         )
+
+
+def test_delete_completed_forecast_removes_points_and_preserves_audit(
+    client: TestClient, db_session: Session,
+) -> None:
+    batch = build_batch(db_session)
+    batch.points = [ForecastPoint(
+        forecast_date=batch.origin_date + timedelta(days=1),
+        point_value=Decimal("100"), p10=Decimal("80"),
+        p50=Decimal("100"), p90=Decimal("120"),
+    )]
+    db_session.add(batch)
+    db_session.commit()
+    batch_id = batch.id
+    key = batch.batch_key
+    user = db_session.get(User, batch.created_by_id)
+    assert user is not None
+    token = create_access_token(user.id, user.role)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = client.delete(f"/api/v1/forecasts/{batch_id}", headers=headers)
+    assert response.status_code == 200
+    assert response.json() == {"id": batch_id}
+    assert db_session.get(ForecastBatch, batch_id) is None
+    assert db_session.scalar(select(ForecastPoint).where(ForecastPoint.batch_id == batch_id)) is None
+    audit = db_session.scalar(select(AuditEvent).where(
+        AuditEvent.action == "forecast.delete",
+        AuditEvent.entity_id == str(batch_id),
+    ))
+    assert audit is not None
+    assert audit.actor_id == user.id
+    assert audit.payload_json["batch_key"] == key
+    assert client.get(f"/api/v1/forecasts/{batch_id}", headers=headers).status_code == 404
+    assert client.delete(f"/api/v1/forecasts/{batch_id}", headers=headers).status_code == 404
+    replacement = ForecastBatch(
+        batch_key=key, snapshot_id=batch.snapshot_id,
+        dataset_fingerprint=batch.dataset_fingerprint,
+        target=batch.target, horizon_days=batch.horizon_days,
+        origin_date=batch.origin_date, feature_cutoff_date=batch.feature_cutoff_date,
+        point_model_run_id=batch.point_model_run_id,
+        point_artifact_id=batch.point_artifact_id,
+        interval_model_run_id=batch.interval_model_run_id,
+        interval_artifact_id=batch.interval_artifact_id,
+        forecast_policy_version=batch.forecast_policy_version,
+        status=ForecastBatchStatus.QUEUED.value,
+    )
+    db_session.add(replacement)
+    db_session.commit()
+    assert replacement.batch_key == key
+    assert db_session.scalar(select(ForecastBatch).where(ForecastBatch.batch_key == key)) is replacement
+
+
+def test_delete_forecast_rejects_active_job_and_non_admin(
+    client: TestClient, db_session: Session,
+) -> None:
+    batch = build_batch(db_session)
+    batch.status = ForecastBatchStatus.RUNNING.value
+    db_session.add(batch)
+    analyst = User(email="analyst@example.com", password_hash="hash", role=UserRole.ANALYST.value)
+    db_session.add(analyst)
+    db_session.commit()
+    user = db_session.get(User, batch.created_by_id)
+    assert user is not None
+    admin_token = create_access_token(user.id, user.role)
+    analyst_token = create_access_token(analyst.id, analyst.role)
+    path = f"/api/v1/forecasts/{batch.id}"
+
+    assert client.delete(path, headers={"Authorization": f"Bearer {analyst_token}"}).status_code == 403
+    response = client.delete(path, headers={"Authorization": f"Bearer {admin_token}"})
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "FORECAST_BATCH_IN_PROGRESS"
+    assert db_session.get(ForecastBatch, batch.id) is not None
+    batch.status = ForecastBatchStatus.FAILED.value
+    db_session.commit()
+    assert client.delete(path, headers={"Authorization": f"Bearer {admin_token}"}).status_code == 200

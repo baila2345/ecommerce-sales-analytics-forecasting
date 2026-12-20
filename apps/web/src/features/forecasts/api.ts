@@ -55,6 +55,13 @@ export function getForecast(batchId: number): Promise<ForecastBatch> {
   return apiRequest<ForecastBatch>(`/api/v1/forecasts/${batchId}`, auth());
 }
 
+export function deleteForecast(batchId: number): Promise<{ id: number }> {
+  return apiRequest<{ id: number }>(`/api/v1/forecasts/${batchId}`, {
+    method: "DELETE",
+    ...auth(),
+  });
+}
+
 export function getForecastExplanation(
   batchId: number,
   forecastDate: string,

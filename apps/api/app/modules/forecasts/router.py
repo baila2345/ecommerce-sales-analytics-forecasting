@@ -22,6 +22,7 @@ from app.modules.forecasts.explanation_service import ForecastExplanationService
 router = APIRouter(prefix="/forecasts", tags=["forecasts"])
 forecast_writer = require_roles(UserRole.ADMIN, UserRole.ANALYST)
 forecast_reader = require_roles(UserRole.ADMIN, UserRole.ANALYST, UserRole.MANAGER)
+forecast_admin = require_roles(UserRole.ADMIN)
 
 
 class ForecastHorizon(IntEnum):
@@ -83,6 +84,15 @@ def get_forecast(
     _user: User = Depends(forecast_reader),
 ) -> ForecastBatchResponse:
     return ForecastService(session).get(batch_id)
+
+
+@router.delete("/{batch_id}", response_model=dict[str, int])
+def delete_forecast(
+    batch_id: int,
+    session: Session = Depends(get_db),
+    user: User = Depends(forecast_admin),
+) -> dict[str, int]:
+    return ForecastService(session).delete(batch_id, user)
 
 
 @router.get(
