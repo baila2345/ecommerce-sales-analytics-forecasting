@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { ApiError } from "../api/client";
 import { useAuth } from "../features/auth/AuthProvider";
+import { rememberForecastHorizon, selectedForecastHorizon } from "../features/forecasts/horizon";
 import {
   activateQuantile,
   createForecast,
@@ -66,7 +67,7 @@ export function ForecastCenterPage() {
   const canOperate = user?.role === "admin" || user?.role === "analyst";
   const canActivate = user?.role === "admin";
   const [snapshot, setSnapshot] = useState<DatasetSnapshot | null>(null);
-  const [horizon, setHorizon] = useState<7 | 30>(30);
+  const [horizon, setHorizon] = useState<7 | 30>(selectedForecastHorizon);
   const [readiness, setReadiness] = useState<ForecastReadiness | null>(null);
   const [batches, setBatches] = useState<ForecastBatch[]>([]);
   const [selectedBatch, setSelectedBatch] = useState<ForecastBatch | null>(null);
@@ -112,7 +113,19 @@ export function ForecastCenterPage() {
     let active = true;
     setLoading(true);
     setError(null);
-    refresh(snapshot, horizon)
+    setReadiness(null);
+    setBatches([]);
+    setSelectedBatch(null);
+    Promise.all([
+      getForecastReadiness(snapshot.fingerprint, horizon),
+      listForecasts(snapshot.fingerprint, horizon),
+    ])
+      .then(([nextReadiness, nextBatches]) => {
+        if (!active) return;
+        setReadiness(nextReadiness);
+        setBatches(nextBatches);
+        setSelectedBatch(nextBatches[0] ?? null);
+      })
       .catch((requestError) => {
         if (active) setError(errorMessage(requestError));
       })
@@ -120,7 +133,7 @@ export function ForecastCenterPage() {
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, [horizon, snapshot?.fingerprint, refresh]);
+  }, [horizon, snapshot?.fingerprint]);
 
   const pendingCandidate = readiness?.interval_candidate;
   useEffect(() => {
@@ -278,6 +291,11 @@ export function ForecastCenterPage() {
   const selectedUsesActiveModel = selectedBatch?.point_artifact_id === readiness?.point_artifact?.id
     && selectedBatch?.interval_artifact_id === readiness?.interval_artifact?.id;
 
+  function chooseHorizon(days: 7 | 30) {
+    rememberForecastHorizon(days);
+    setHorizon(days);
+  }
+
   return (
     <main className="forecast-page">
       <header className="forecast-heading">
@@ -286,8 +304,8 @@ export function ForecastCenterPage() {
           <p>Dự báo doanh thu theo ngày, kèm khoảng P10 đến P90 thể hiện mức dao động có thể xảy ra.</p>
         </div>
         <div className="horizon-switch" aria-label="Chọn horizon">
-          <button className={horizon === 7 ? "is-active" : ""} type="button" onClick={() => setHorizon(7)}>7 ngày</button>
-          <button className={horizon === 30 ? "is-active" : ""} type="button" onClick={() => setHorizon(30)}>30 ngày</button>
+          <button className={horizon === 7 ? "is-active" : ""} type="button" onClick={() => chooseHorizon(7)}>7 ngày</button>
+          <button className={horizon === 30 ? "is-active" : ""} type="button" onClick={() => chooseHorizon(30)}>30 ngày</button>
         </div>
       </header>
 
@@ -299,7 +317,7 @@ export function ForecastCenterPage() {
             <ReadinessCard
               label="Mô hình dự báo một con số"
               artifact={readiness.point_artifact}
-              empty="Chưa kích hoạt M3 cho khoảng dự báo này"
+              empty="Chưa kích hoạt mô hình một con số cho khoảng dự báo này. Vào Mô hình, chọn cùng số ngày rồi hoàn tất train final và kích hoạt."
             />
             <ReadinessCard
               label="Mô hình dự báo khoảng P10 đến P90"

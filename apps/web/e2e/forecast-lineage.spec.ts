@@ -66,7 +66,7 @@ async function createForecast(page: Page, horizon: 7 | 30): Promise<ForecastBatc
     response.url().endsWith("/api/v1/forecasts")
     && response.request().method() === "POST"
   ));
-  await page.getByRole("button", { name: `Tạo forecast ${horizon} ngày` }).click();
+  await page.getByRole("button", { name: `Tạo dự báo ${horizon} ngày` }).click();
   const response = await responsePromise;
   expect(response.ok()).toBeTruthy();
   return response.json() as Promise<ForecastBatch>;
@@ -84,9 +84,9 @@ for (const forecastCase of [
 
     await login(page);
     await page.goto("/forecasts");
-    await expect(page.getByRole("heading", { name: "Forecast Center" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Dự báo doanh thu" })).toBeVisible();
     await page.getByRole("button", { name: `${forecastCase.horizon} ngày`, exact: true }).click();
-    await expect(page.getByText("Sẵn sàng tạo forecast")).toBeVisible();
+    await expect(page.getByText("Sẵn sàng tạo dự báo")).toBeVisible();
 
     const first = await createForecast(page, forecastCase.horizon);
     expect(["queued", "running", "succeeded"]).toContain(first.status);
@@ -96,6 +96,7 @@ for (const forecastCase of [
       forecastCase.horizon,
       { timeout: 30_000 },
     );
+    await page.getByText("Chi tiết kỹ thuật").click();
     await expect(page.getByText(
       `Run #${first.point_model_run_id} · Artifact #${first.point_artifact_id}`,
     )).toBeVisible();
@@ -115,8 +116,9 @@ for (const forecastCase of [
 
     await page.reload();
     await page.getByRole("button", { name: `${forecastCase.horizon} ngày`, exact: true }).click();
-    await expect(page.getByText(`Batch #${first.id}`)).toBeVisible();
+    await expect(page.getByRole("button", { name: new RegExp(`Lần #${first.id}\\b`) })).toBeVisible();
     await expect(page.locator("table.forecast-table tbody tr")).toHaveCount(forecastCase.horizon);
+    await page.getByText("Chi tiết kỹ thuật").click();
     await expect(page.getByText(
       `Run #${first.point_model_run_id} · Artifact #${first.point_artifact_id}`,
     )).toBeVisible();

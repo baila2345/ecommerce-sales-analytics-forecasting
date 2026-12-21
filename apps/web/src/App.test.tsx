@@ -667,9 +667,85 @@ describe("M0 Model Lab", () => {
       "Không thể xếp hạng: các model không cùng cấu hình thí nghiệm.",
     );
   });
+
+  it("loads runs and selection for the chosen seven-day experiment", async () => {
+    window.history.replaceState({}, "", "/model-lab");
+    sessionStorage.setItem("sales_analytics_access_token", "existing-token");
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(userProfile));
+      if (url.includes("/datasets/snapshots/latest")) return Promise.resolve(jsonResponse(snapshot));
+      if (url.includes("/models/runs/latest")) {
+        const code = new URL(url, "http://localhost").searchParams.get("model_code") as "M0" | "M1" | "M2" | "M3" | "M4";
+        return Promise.resolve(jsonResponse(makeRun(url.includes("horizon_days=7") ? 70 : 30, "succeeded", {
+          model_code: code, horizon_days: url.includes("horizon_days=7") ? 7 : 30,
+        })));
+      }
+      if (url.includes("/models/selections/latest")) return Promise.resolve(jsonResponse({}, 404));
+      if (url.includes("/forecasts/readiness")) return Promise.resolve(jsonResponse({
+        dataset_fingerprint: snapshot.fingerprint, target: "revenue", horizon_days: 7,
+        ready: false, origin_date: null, feature_cutoff_date: null,
+        point_artifact: null, interval_artifact: null, interval_candidate: null,
+        blockers: ["ACTIVE_POINT_MODEL_REQUIRED"],
+      }));
+      if (url.includes("/api/v1/forecasts?")) return Promise.resolve(jsonResponse([]));
+      return Promise.resolve(jsonResponse({}, 404));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(await screen.findByText("Kết quả M0 · Run #30")).toBeInTheDocument();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Dự báo trước" }), "7");
+    expect(await screen.findByText("Kết quả M0 · Run #70")).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/models/selections/latest") && String(url).includes("horizon_days=7"))).toBe(true);
+    await user.click(screen.getByRole("link", { name: "Dự báo" }));
+    expect(await screen.findByText("Chưa có lần dự báo 7 ngày.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "7 ngày" })).toHaveClass("is-active");
+  });
 });
 
 describe("Dự báo doanh thu", () => {
+  it("switches to seven-day readiness and ignores a late thirty-day response", async () => {
+    window.history.replaceState({}, "", "/forecasts");
+    sessionStorage.setItem("sales_analytics_access_token", "existing-token");
+    const fingerprint = "a".repeat(64);
+    let finishThirtyDayReadiness: ((response: Response) => void) | undefined;
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(userProfile));
+      if (url.includes("/datasets/snapshots/latest")) return Promise.resolve(jsonResponse({ fingerprint }));
+      if (url.includes("/forecasts/readiness") && url.includes("horizon_days=30")) {
+        return new Promise<Response>((resolve) => { finishThirtyDayReadiness = resolve; });
+      }
+      if (url.includes("/forecasts/readiness") && url.includes("horizon_days=7")) {
+        return Promise.resolve(jsonResponse({
+          dataset_fingerprint: fingerprint, target: "revenue", horizon_days: 7,
+          ready: false, origin_date: null, feature_cutoff_date: null,
+          point_artifact: null, interval_artifact: null, interval_candidate: null,
+          blockers: ["ACTIVE_POINT_MODEL_REQUIRED", "ACTIVE_INTERVAL_MODEL_REQUIRED"],
+        }));
+      }
+      if (url.includes("/api/v1/forecasts?")) return Promise.resolve(jsonResponse([]));
+      return Promise.resolve(jsonResponse({}, 404));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await waitFor(() => expect(finishThirtyDayReadiness).toBeDefined());
+    await user.click(screen.getByRole("button", { name: "7 ngày" }));
+    expect(await screen.findByText("Chưa có lần dự báo 7 ngày.")).toBeInTheDocument();
+    expect(screen.getByText("Chưa có point model active cho horizon này.")).toBeInTheDocument();
+    finishThirtyDayReadiness!(jsonResponse({
+      dataset_fingerprint: fingerprint, target: "revenue", horizon_days: 30,
+      ready: true, origin_date: "2018-09-28", feature_cutoff_date: "2018-08-29",
+      point_artifact: null, interval_artifact: null, interval_candidate: null, blockers: [],
+    }));
+    await waitFor(() => expect(screen.getByText("Chưa thể tạo dự báo")).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Tạo dự báo 7 ngày" })).toBeDisabled();
+  });
+
   it("creates, polls, and renders a forecast with point and interval lineage", async () => {
     window.history.replaceState({}, "", "/forecasts");
     sessionStorage.setItem("sales_analytics_access_token", "existing-token");

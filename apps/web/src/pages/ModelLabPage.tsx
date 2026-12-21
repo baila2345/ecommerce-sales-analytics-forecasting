@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 
 import { ApiError } from "../api/client";
 import { useAuth } from "../features/auth/AuthProvider";
+import { rememberForecastHorizon, selectedForecastHorizon } from "../features/forecasts/horizon";
 import {
   activateModelRun,
   createSelection,
@@ -100,8 +101,14 @@ export function ModelLabPage() {
   const [selectedFoldNo, setSelectedFoldNo] = useState<number | null>(null);
   const [config, setConfig] = useState<ModelFormConfig>(() => ({
     ...defaultConfig,
+    horizon_days: selectedForecastHorizon(),
     m4_alpha_grid: [...defaultConfig.m4_alpha_grid],
   }));
+  const [lookupConfig, setLookupConfig] = useState<ModelFormConfig>(() => ({ ...defaultConfig, horizon_days: selectedForecastHorizon() }));
+  const experimentFilter = useMemo(() => ({
+    dataset_fingerprint: snapshot?.fingerprint ?? "",
+    ...lookupConfig,
+  }), [snapshot?.fingerprint, lookupConfig]);
 
   useEffect(() => {
     let active = true;
@@ -122,10 +129,7 @@ export function ModelLabPage() {
   useEffect(() => {
     if (!snapshot) return;
     let active = true;
-    const filter = {
-      dataset_fingerprint: snapshot.fingerprint,
-      ...defaultConfig,
-    };
+    const filter = experimentFilter;
     setRuns({});
     setSelection(null);
     setArtifact(null);
@@ -157,7 +161,7 @@ export function ModelLabPage() {
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, [snapshot?.fingerprint]);
+  }, [experimentFilter]);
 
   const activeRun = runs[modelCode] ?? null;
   const pendingRun = Object.values(runs).find(
@@ -355,7 +359,7 @@ export function ModelLabPage() {
               </div>
               <div className="model-config-grid model-config-grid--models">
                 <label><span>Mô hình</span><select value={modelCode} onChange={(event) => setModelCode(event.target.value as ModelCode)}><option value="M0">M0 · Seasonal Naive</option><option value="M1">M1 · SARIMA</option><option value="M2">M2.1 · LightGBM scaled</option><option value="M3">M3 · Orders × AOV</option><option value="M4">M4 · Weighted ensemble</option></select></label>
-                <label><span>Dự báo trước</span><select value={config.horizon_days} onChange={(event) => setConfig({ ...config, horizon_days: Number(event.target.value) as 7 | 30 })}><option value={7}>7 ngày</option><option value={30}>30 ngày</option></select></label>
+                <label><span>Dự báo trước</span><select value={config.horizon_days} onChange={(event) => { const horizonDays = Number(event.target.value) as 7 | 30; rememberForecastHorizon(horizonDays); setConfig((current) => ({ ...current, horizon_days: horizonDays })); setLookupConfig((current) => ({ ...current, horizon_days: horizonDays })); }}><option value={7}>7 ngày</option><option value={30}>30 ngày</option></select></label>
                 <label><span>Giữ lại để kiểm tra</span><input type="number" min={30} max={180} value={config.holdout_days} onChange={(event) => setConfig({ ...config, holdout_days: Number(event.target.value) })} /></label>
                 <label><span>Huấn luyện tối thiểu</span><input type="number" min={90} max={730} value={config.min_train_days} onChange={(event) => setConfig({ ...config, min_train_days: Number(event.target.value) })} /></label>
                 <label><span>Bước dịch</span><input type="number" min={7} max={90} value={config.step_days} onChange={(event) => setConfig({ ...config, step_days: Number(event.target.value) })} /></label>
