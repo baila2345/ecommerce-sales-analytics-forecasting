@@ -553,12 +553,16 @@ describe("M0 Model Lab", () => {
     expect(JSON.parse(String(selectionPost?.[1]?.body))).toEqual({ run_ids: [10, 11, 12, 13, 14] });
   });
 
-  it("trains, polls, and activates the selected final artifact", async () => {
+  it.each(["M3", "M4"] as const)("trains, polls, and activates the selected %s final artifact", async (selectedCode) => {
     window.history.replaceState({}, "", "/model-lab");
     sessionStorage.setItem("sales_analytics_access_token", "existing-token");
+    const horizonDays = selectedCode === "M4" ? 7 : 30;
+    sessionStorage.setItem("sales_analytics_forecast_horizon", String(horizonDays));
+    const selectedRunId = selectedCode === "M4" ? 14 : 13;
     const runs = ["M0", "M1", "M2", "M3", "M4"].map((code, index) => makeRun(10 + index, "succeeded", {
       model_code: code,
-      metrics: { mae_mean: code === "M3" ? 6500 : 9000 + index, mae_std: 1, rmse_mean: 9200, rmse_std: 1, wape_mean: code === "M3" ? 22 : 31 + index, wape_std: 1 },
+      horizon_days: horizonDays,
+      metrics: { mae_mean: code === selectedCode ? 6500 : 9000 + index, mae_std: 1, rmse_mean: 9200, rmse_std: 1, wape_mean: code === selectedCode ? 22 : 31 + index, wape_std: 1 },
     }));
     const selection = {
       id: 7,
@@ -567,9 +571,9 @@ describe("M0 Model Lab", () => {
       dataset_fingerprint: snapshot.fingerprint,
       snapshot_id: snapshot.id,
       target: "revenue",
-      horizon_days: 30,
-      selected_run_id: 13,
-      selected_model_code: "M3",
+      horizon_days: horizonDays,
+      selected_run_id: selectedRunId,
+      selected_model_code: selectedCode,
       candidate_run_ids: [10, 11, 12, 13, 14],
       ranking: [],
       excluded: [],
@@ -590,12 +594,12 @@ describe("M0 Model Lab", () => {
       id: 21,
       status: "queued",
       selection_id: 7,
-      source_run_id: 13,
-      model_code: "M3",
+      source_run_id: selectedRunId,
+      model_code: selectedCode,
       dataset_fingerprint: snapshot.fingerprint,
       snapshot_id: snapshot.id,
       target: "revenue",
-      horizon_days: 30,
+      horizon_days: horizonDays,
       fit_policy_version: "final-fit-all-mature-v2-boundary-safe",
       training_as_of: "2018-09-28",
       label_cutoff: "2018-08-29",
@@ -622,13 +626,16 @@ describe("M0 Model Lab", () => {
       if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(userProfile));
       if (url.includes("/datasets/snapshots/latest")) return Promise.resolve(jsonResponse(snapshot));
       const runIndex = ["M0", "M1", "M2", "M3", "M4"].findIndex((code) => url.includes(`model_code=${code}`));
+      if (selectedCode === "M4" && runIndex === 4) return Promise.resolve(jsonResponse({}, 404));
       if (runIndex >= 0) return Promise.resolve(jsonResponse(runs[runIndex]));
       if (url.includes("/models/selections/latest")) return Promise.resolve(jsonResponse(selection));
       if (url.includes("/models/trains/latest")) return Promise.resolve(jsonResponse({ error: { code: "MODEL_ARTIFACT_NOT_FOUND", message: "not found" } }, 404));
       if (url.includes("/models/active")) return Promise.resolve(jsonResponse({ error: { code: "ACTIVE_MODEL_NOT_FOUND", message: "not found" } }, 404));
       if (url.endsWith("/models/trains") && init?.method === "POST") return Promise.resolve(jsonResponse(artifact, 202));
       if (url.endsWith("/models/trains/21")) return Promise.resolve(jsonResponse(succeeded));
-      if (url.endsWith("/models/runs/13/activate") && init?.method === "POST") return Promise.resolve(jsonResponse({ ...succeeded, is_active: true }));
+      if (url.endsWith(`/models/runs/${selectedRunId}/activate`) && init?.method === "POST") return Promise.resolve(jsonResponse({ ...succeeded, is_active: true }));
+      const candidateRunId = Number(url.match(/\/models\/runs\/(\d+)$/)?.[1]);
+      if (selectedCode === "M4" && candidateRunId >= 10 && candidateRunId <= 14) return Promise.resolve(jsonResponse(runs[candidateRunId - 10]));
       return Promise.resolve(jsonResponse({}, 404));
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -636,14 +643,14 @@ describe("M0 Model Lab", () => {
 
     render(<App />);
 
-    await user.click(await screen.findByRole("button", { name: "Train final M3" }));
+    await user.click(await screen.findByRole("button", { name: `Train final ${selectedCode}` }));
     expect(await screen.findByText("Artifact #21 đang được tạo")).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: "Kích hoạt artifact" }, { timeout: 2500 }));
-    expect(await screen.findByText("Đang dùng M3 · Artifact #21")).toBeInTheDocument();
+    expect(await screen.findByText(`Đang dùng ${selectedCode} · Artifact #21`)).toBeInTheDocument();
     expect(screen.getByText("Artifact đang phục vụ dự báo")).toBeInTheDocument();
     const trainPost = fetchMock.mock.calls.find(([url, options]) => String(url).endsWith("/models/trains") && options?.method === "POST");
     expect(JSON.parse(String(trainPost?.[1]?.body))).toEqual({ selection_id: 7 });
-    expect(fetchMock.mock.calls.some(([url, options]) => String(url).endsWith("/models/runs/13/activate") && options?.method === "POST")).toBe(true);
+    expect(fetchMock.mock.calls.some(([url, options]) => String(url).endsWith(`/models/runs/${selectedRunId}/activate`) && options?.method === "POST")).toBe(true);
   });
 
   it("refuses to rank runs with different experiment signatures", async () => {

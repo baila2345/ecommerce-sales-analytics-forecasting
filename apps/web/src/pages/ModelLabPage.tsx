@@ -143,15 +143,16 @@ export function ModelLabPage() {
       getLatestRun("M4", filter),
       getLatestSelection(filter),
     ])
-      .then(([m0, m1, m2, m3, m4, latestSelection]) => {
+      .then(async ([m0, m1, m2, m3, m4, latestSelection]) => {
+        const latestRuns = [m0, m1, m2, m3, m4].filter((run): run is BacktestRun => run != null);
+        const missingSelectionRun = latestSelection?.candidate_run_ids.some(
+          (id) => !latestRuns.some((run) => run.id === id),
+        );
+        const displayedRuns = latestSelection && missingSelectionRun && latestRuns.length < modelCodes.length
+          ? await Promise.all(latestSelection.candidate_run_ids.map(getRun))
+          : latestRuns;
         if (!active) return;
-        setRuns({
-          ...(m0 ? { M0: m0 } : {}),
-          ...(m1 ? { M1: m1 } : {}),
-          ...(m2 ? { M2: m2 } : {}),
-          ...(m3 ? { M3: m3 } : {}),
-          ...(m4 ? { M4: m4 } : {}),
-        });
+        setRuns(Object.fromEntries(displayedRuns.map((run) => [run.model_code, run])) as Partial<Record<ModelCode, BacktestRun>>);
         setSelection(latestSelection);
       })
       .catch((requestError) => {
@@ -468,7 +469,7 @@ type ArtifactDecisionProps = {
 
 function ArtifactDecision({ selection, artifact, activeArtifact, canTrain, canActivate, training, activating, onTrain, onActivate }: ArtifactDecisionProps) {
   const activeIsCurrent = artifact != null && activeArtifact?.id === artifact.id;
-  const canStart = selection.holdout_evaluated && selection.selected_model_code === "M3";
+  const canStart = selection.holdout_evaluated && ["M3", "M4"].includes(selection.selected_model_code);
   const pending = artifact?.status === "queued" || artifact?.status === "running";
 
   return (
@@ -478,9 +479,9 @@ function ArtifactDecision({ selection, artifact, activeArtifact, canTrain, canAc
         {activeArtifact && <span className="model-active-badge">Đang dùng {activeArtifact.model_code} · Artifact #{activeArtifact.id}</span>}
       </div>
       {!canStart ? (
-        <div className="model-artifact-action"><div><strong>Train final đang khóa</strong><small>{selection.holdout_evaluated ? `Backend hiện hỗ trợ artifact M3; selection này chọn ${selection.selected_model_code}.` : "Cần đánh giá holdout thành công trước."}</small></div></div>
+        <div className="model-artifact-action"><div><strong>Train final đang khóa</strong><small>{selection.holdout_evaluated ? `Backend chưa hỗ trợ artifact ${selection.selected_model_code}.` : "Cần đánh giá holdout thành công trước."}</small></div></div>
       ) : !artifact ? (
-        <div className="model-artifact-action"><div><strong>Chưa có artifact cho selection #{selection.id}</strong><small>Train lại M3 trên toàn bộ dữ liệu mature theo cutoff đã lưu.</small></div>{canTrain ? <button className="button button--primary" type="button" disabled={training} onClick={onTrain}>{training ? "Đang xếp hàng..." : "Train final M3"}</button> : <small>Chỉ admin/analyst được train final.</small>}</div>
+        <div className="model-artifact-action"><div><strong>Chưa có artifact cho selection #{selection.id}</strong><small>Train {selection.selected_model_code} trên toàn bộ dữ liệu mature theo cutoff đã lưu.</small></div>{canTrain ? <button className="button button--primary" type="button" disabled={training} onClick={onTrain}>{training ? "Đang xếp hàng..." : `Train final ${selection.selected_model_code}`}</button> : <small>Chỉ admin/analyst được train final.</small>}</div>
       ) : pending ? (
         <div className="model-artifact-action" aria-live="polite"><div><strong>Artifact #{artifact.id} đang được tạo</strong><small>Job {artifact.job_id ?? "đang khởi tạo"} · giao diện tự cập nhật.</small></div><RunState status={artifact.status} /></div>
       ) : artifact.status === "failed" ? (

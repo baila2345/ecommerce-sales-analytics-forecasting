@@ -1,4 +1,5 @@
 from math import isfinite
+from enum import IntEnum
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, status
@@ -31,6 +32,11 @@ router = APIRouter(prefix="/models", tags=["model backtests"])
 backtest_runner = require_roles(UserRole.ADMIN, UserRole.ANALYST)
 backtest_reader = require_roles(UserRole.ADMIN, UserRole.ANALYST, UserRole.MANAGER)
 holdout_opener = require_roles(UserRole.ADMIN)
+
+
+class ModelHorizon(IntEnum):
+    DAYS_7 = 7
+    DAYS_30 = 30
 
 
 def get_service(
@@ -150,7 +156,7 @@ def select_model(
 @router.get("/selections/latest", response_model=ModelSelectionResponse)
 def get_latest_model_selection(
     dataset_fingerprint: str = Query(min_length=64, max_length=64),
-    horizon_days: Literal[7, 30] = 30,
+    horizon_days: ModelHorizon = ModelHorizon.DAYS_30,
     holdout_days: int = Query(default=90, ge=30, le=180),
     min_train_days: int = Query(default=365, ge=90, le=730),
     step_days: int = Query(default=30, ge=7, le=90),
@@ -159,7 +165,7 @@ def get_latest_model_selection(
 ) -> ModelSelectionResponse:
     return ModelSelectionService(session).latest(
         dataset_fingerprint=dataset_fingerprint,
-        horizon_days=horizon_days,
+        horizon_days=int(horizon_days),
         holdout_days=holdout_days,
         min_train_days=min_train_days,
         step_days=step_days,
@@ -229,13 +235,13 @@ def get_final_model_train(
 @router.get("/active", response_model=ModelArtifactResponse)
 def get_active_model(
     target: Literal["revenue"] = "revenue",
-    horizon_days: Literal[7, 30] = 30,
+    horizon_days: ModelHorizon = ModelHorizon.DAYS_30,
     session: Session = Depends(get_db),
     _user: User = Depends(backtest_reader),
 ) -> ModelArtifactResponse:
     return ModelTrainingService(session).active(
         target=target,
-        horizon_days=horizon_days,
+        horizon_days=int(horizon_days),
     )
 
 
@@ -291,8 +297,8 @@ def activate_quantile_artifact(
 @router.get("/quantiles/active", response_model=ModelArtifactResponse)
 def get_active_quantile_model(
     target: Literal["revenue"] = "revenue",
-    horizon_days: Literal[7, 30] = 30,
+    horizon_days: ModelHorizon = ModelHorizon.DAYS_30,
     session: Session = Depends(get_db),
     _user: User = Depends(backtest_reader),
 ) -> ModelArtifactResponse:
-    return QuantileTrainingService(session).active(target, horizon_days)
+    return QuantileTrainingService(session).active(target, int(horizon_days))
